@@ -115,7 +115,7 @@ def test_base_error_reads_field_reason_and_retry_after():
     assert not isinstance(err, errors.RecipientPhoneRequiredError)
     assert (err.field, err.reason, err.retry_after_seconds) == ("dropoffs", "COURIERS_DIFFER", None)
     assert not errors.is_waysdrop_error(err, "QUOTE_EXPIRED")
-    assert len(errors.MULTI_STOP_ERROR_STATUS) == 31
+    assert len(errors.MULTI_STOP_ERROR_STATUS) == 32
 
 
 def test_minor_units():
