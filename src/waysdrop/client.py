@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import re
 from urllib.parse import quote
 
-from typing import Mapping, cast
+from typing import Mapping, Optional, cast
 
 import httpx
 
@@ -27,8 +28,23 @@ from waysdrop.types import (
     ConvertCurrencyResponse,
     PaymentCheckoutResponse,
     PaymentByExternalReferenceResponse,
+    MultiStopQuote,
+    DeliveryStopsRequest,
+    MultiStopDeliveryResult,
+    CreateMultiStopDelivery,
 )
-from waysdrop.errors import WaysdropError, infer_base_url, validate_api_key
+from waysdrop.errors import infer_base_url, validate_api_key, waysdrop_error_from
+
+_IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,255}")
+
+
+def _check_idempotency_key(key: object) -> str:
+    """The key, or a TypeError / ValueError before any request is sent."""
+    if not isinstance(key, str):
+        raise TypeError("idempotency_key must be a string")
+    if not _IDEMPOTENCY_KEY.fullmatch(key):
+        raise ValueError("idempotency_key must match ^[A-Za-z0-9_.:-]{1,255}$")
+    return key
 
 
 class WaysdropClient:
@@ -137,7 +153,31 @@ class WaysdropClient:
         )
 
     def get_delivery(self, delivery_id: str, *, currency: str | None = None) -> DeliveryDetail:
-        return cast(DeliveryDetail, self._get(f"/api/deliveries/{delivery_id}", currency=currency))
+        return cast(DeliveryDetail, self._get(f"/api/deliveries/{quote(delivery_id, safe='')}", currency=currency))
+
+    def quote_multi_stop_delivery(self, body: DeliveryStopsRequest) -> MultiStopQuote:
+        """Price up to 10 pickups and 20 drop-offs as one delivery (`POST /api/deliveries/quote`).
+        Free. Sends the body as given: no currency in the query or the body, no idempotency key."""
+        return cast(MultiStopQuote, self._request("POST", "/api/deliveries/quote", json=cast(dict, body)))
+
+    def create_multi_stop_delivery(
+        self,
+        body: CreateMultiStopDelivery,
+        *,
+        idempotency_key: str,
+        currency: str | None = None,
+    ) -> MultiStopDeliveryResult:
+        """Book a quote (`quoteId`) or the stops (`pickups` + `dropoffs`) (`POST /api/deliveries`).
+
+        `idempotency_key` is required (^[A-Za-z0-9_.:-]{1,255}$, checked before any request):
+        use one per booking and reuse it on every retry. `currency` goes in the query (else
+        the client's display currency); the body never carries a currency.
+        """
+        key = _check_idempotency_key(idempotency_key)
+        return cast(
+            MultiStopDeliveryResult,
+            self._post_json("/api/deliveries", cast(dict, body), currency=currency, headers={"Idempotency-Key": key}),
+        )
 
     def get_payment_by_external_reference(
         self, external_reference: str
@@ -158,11 +198,21 @@ class WaysdropClient:
         return self._request("GET", path, params={k: v for k, v in params.items() if v is not None})
 
     def _post(self, path: str, body: dict, *, currency: str | None = None) -> object:
+        return self._post_json(path, body, currency=currency)
+
+    def _post_json(
+        self,
+        path: str,
+        body: dict,
+        *,
+        currency: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> object:
         params: dict[str, str] = {}
         c = currency or self._display_currency
         if c:
             params["currency"] = c
-        return self._request("POST", path, json=body, params=params or None)
+        return self._request("POST", path, json=body, params=params or None, headers=headers)
 
     def _request(
         self,
@@ -171,8 +221,10 @@ class WaysdropClient:
         *,
         params: Mapping[str, object] | None = None,
         json: dict | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> object:
-        headers = {"api-key": self._api_key, "Accept": "application/json"}
+        # Caller headers first, so they can never override auth.
+        headers = {**(headers or {}), "api-key": self._api_key, "Accept": "application/json"}
         if self._correlation_id:
             headers["X-Correlation-Id"] = self._correlation_id
 
@@ -194,15 +246,11 @@ class WaysdropClient:
         data = response.json() if response.content else {}
 
         if not response.is_success:
-            message = data.get("message", response.reason_phrase)
-            if not isinstance(message, str):
-                message = str(message)
-            raise WaysdropError(
-                message,
-                status_code=data.get("statusCode", response.status_code),
-                details=data.get("details"),
-                quota=data.get("quota"),
-                path=data.get("path"),
+            raise waysdrop_error_from(
+                data,
+                status_code=response.status_code,
+                reason_phrase=response.reason_phrase,
+                retry_after=response.headers.get("Retry-After"),
             )
 
         if isinstance(data, dict) and data.get("success") is True and "data" in data:
@@ -238,6 +286,31 @@ class AsyncWaysdropClient:
     async def list_fleet_types(self) -> list[FleetType]:
         return cast(list[FleetType], await self._arequest("GET", "/api/fleet-types"))
 
+    async def quote_multi_stop_delivery(self, body: DeliveryStopsRequest) -> MultiStopQuote:
+        """Async `WaysdropClient.quote_multi_stop_delivery`."""
+        return cast(MultiStopQuote, await self._arequest("POST", "/api/deliveries/quote", json=cast(dict, body)))
+
+    async def create_multi_stop_delivery(
+        self,
+        body: CreateMultiStopDelivery,
+        *,
+        idempotency_key: str,
+        currency: str | None = None,
+    ) -> MultiStopDeliveryResult:
+        """Async `WaysdropClient.create_multi_stop_delivery`."""
+        key = _check_idempotency_key(idempotency_key)
+        c = currency or self._display_currency
+        return cast(
+            MultiStopDeliveryResult,
+            await self._arequest(
+                "POST",
+                "/api/deliveries",
+                params={"currency": c} if c else None,
+                json=cast(dict, body),
+                headers={"Idempotency-Key": key},
+            ),
+        )
+
     async def _arequest(
         self,
         method: str,
@@ -245,8 +318,10 @@ class AsyncWaysdropClient:
         *,
         params: Mapping[str, object] | None = None,
         json: dict | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> object:
-        headers = {"api-key": self._api_key, "Accept": "application/json"}
+        # Caller headers first, so they can never override auth.
+        headers = {**(headers or {}), "api-key": self._api_key, "Accept": "application/json"}
         if self._correlation_id:
             headers["X-Correlation-Id"] = self._correlation_id
 
@@ -263,14 +338,11 @@ class AsyncWaysdropClient:
 
         data = response.json() if response.content else {}
         if not response.is_success:
-            message = data.get("message", response.reason_phrase)
-            if not isinstance(message, str):
-                message = str(message)
-            raise WaysdropError(
-                message,
-                status_code=data.get("statusCode", response.status_code),
-                details=data.get("details"),
-                quota=data.get("quota"),
+            raise waysdrop_error_from(
+                data,
+                status_code=response.status_code,
+                reason_phrase=response.reason_phrase,
+                retry_after=response.headers.get("Retry-After"),
             )
 
         if isinstance(data, dict) and data.get("success") is True and "data" in data:

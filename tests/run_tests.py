@@ -33,6 +33,7 @@ def bootstrap_package() -> None:
 
 bootstrap_package()
 errors = load_module("waysdrop_errors", "errors.py")
+money = load_module("waysdrop_money", "money.py")
 webhooks = load_module("waysdrop_webhooks", "webhooks.py")
 oauth_errors = load_module("waysdrop_oauth_errors", "oauth/errors.py")
 oauth_pkce = load_module("waysdrop_oauth_pkce", "oauth/pkce.py")
@@ -80,6 +81,58 @@ def test_waysdrop_error_code_for_removed_size():
         details={"code": "PACKAGE_SIZE_REMOVED", "field": "size"},
     )
     assert err.code == "PACKAGE_SIZE_REMOVED"
+
+
+def test_recipient_phone_required_error():
+    err = errors.waysdrop_error_from(
+        {
+            "statusCode": 422,
+            "message": "Add the phone",
+            "details": {"code": "RECIPIENT_PHONE_REQUIRED", "field": "dropoffs[2].recipient.phone", "reason": "DROP_CODE_UNREACHABLE"},
+        },
+        status_code=422,
+        retry_after="2",
+    )
+    assert isinstance(err, errors.RecipientPhoneRequiredError)
+    assert isinstance(err, errors.WaysdropError)
+    assert (err.field, err.reason, err.dropoff_index, err.retry_after_seconds) == (
+        "dropoffs[2].recipient.phone",
+        errors.DROP_CODE_UNREACHABLE,
+        2,
+        2,
+    )
+    assert errors.is_waysdrop_error(err, "RECIPIENT_PHONE_REQUIRED")
+    bare = errors.waysdrop_error_from({"details": {"code": "RECIPIENT_PHONE_REQUIRED"}}, status_code=422)
+    assert (bare.field, bare.dropoff_index) == ("dropoffs.recipient.phone", None)
+
+
+def test_base_error_reads_field_reason_and_retry_after():
+    err = errors.waysdrop_error_from(
+        {"message": "x", "details": {"code": "STOPS_INVALID_INPUT", "field": "dropoffs", "reason": "COURIERS_DIFFER"}},
+        status_code=400,
+        retry_after="Wed, 21 Oct 2026 07:28:00 GMT",
+    )
+    assert not isinstance(err, errors.RecipientPhoneRequiredError)
+    assert (err.field, err.reason, err.retry_after_seconds) == ("dropoffs", "COURIERS_DIFFER", None)
+    assert not errors.is_waysdrop_error(err, "QUOTE_EXPIRED")
+    assert len(errors.MULTI_STOP_ERROR_STATUS) == 31
+
+
+def test_minor_units():
+    assert money.minor_units(1_500_000, "NGN") == {"amountMinor": "1500000", "currency": "NGN"}
+    assert money.parse_minor_units({"amountMinor": "9007199254740993", "currency": "NGN"}) == 9007199254740993
+    for bad in (-1, 1.5, True, 10**18):
+        try:
+            money.minor_units(bad, "NGN")
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+    for bad in ("1.5", "01"):
+        try:
+            money.parse_minor_units({"amountMinor": bad, "currency": "NGN"})
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
 
 
 def test_package_types_have_weight_not_size():
@@ -135,6 +188,9 @@ if __name__ == "__main__":
     test_parse_webhook()
     test_waysdrop_error()
     test_waysdrop_error_code_for_removed_size()
+    test_recipient_phone_required_error()
+    test_base_error_reads_field_reason_and_retry_after()
+    test_minor_units()
     test_package_types_have_weight_not_size()
     test_oauth_client_id()
     test_oauth_pkce_vector()
