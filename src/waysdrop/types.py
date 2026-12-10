@@ -155,7 +155,8 @@ class PackageWeightInput(TypedDict):
 
 class _PackageFields(TypedDict, total=False):
     packageType: str
-    description: str
+    # At most 128 characters. On edit, None clears the note; absent leaves it unchanged.
+    description: str | None
     value: float
     inputCurrency: str
     image: str
