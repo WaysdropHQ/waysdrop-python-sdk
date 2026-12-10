@@ -14,7 +14,9 @@ DeliveryStatus = Literal[
 ]
 
 RouteType = Literal["INTRA_CITY", "INTER_CITY", "INTER_STATE", "INTER_COUNTRY"]
-PackageSize = Literal["SMALL", "MEDIUM", "LARGE", "EXTRA_LARGE"]
+# Package weight units: 1 t = 1000 kg; 1 l counts as 0.98 kg. Package size was
+# removed in API 3.0.0 (a body carrying it is 400 PACKAGE_SIZE_REMOVED).
+PackageWeightUnit = Literal["kg", "g", "lb", "t", "l"]
 PaymentProcessor = Literal["PAYSTACK", "NOMBA", "STRIPE"]
 DeliveryType = Literal["P2P", "ERRAND", "STORE", "PERSONAL"]
 
@@ -131,14 +133,61 @@ class RouteDataResponse(TypedDict):
     destination: GeoLocation
 
 
+class PackageWeightInput(TypedDict):
+    """One unit's weight as stated: value > 0, at most 5 decimal places (a decimal string is preferred)."""
+
+    value: str | float
+    unit: PackageWeightUnit
+
+
+class _PackageFields(TypedDict, total=False):
+    packageType: str
+    description: str
+    value: float
+    inputCurrency: str
+    image: str
+
+
+class CreatePackageBody(_PackageFields):
+    """`POST /api/package` create: weight is required."""
+
+    name: str
+    quantity: int
+    weight: PackageWeightInput
+
+
+class _PackageKey(TypedDict):
+    packageId: str
+
+
+class EditPackageBody(_PackageKey, _PackageFields, total=False):
+    """`POST /api/package` edit: only packageId is required; absent fields are unchanged."""
+
+    name: str
+    quantity: int
+    weight: PackageWeightInput
+
+
+class PackageWeightDisplay(TypedDict):
+    value: str
+    unit: PackageWeightUnit
+
+
+class PackageWeightDetail(TypedDict):
+    """The weight as entered; kg (an estimate) when no unit was stored."""
+
+    kg: str
+    display: PackageWeightDisplay
+
+
 class DeliveryPackage(TypedDict, total=False):
     id: str
     name: str
     quantity: int
     weight: float | str
+    weightDetail: PackageWeightDetail
     value: float | str
     valueDisplay: DisplayMoney
-    size: PackageSize
     p2pDeliveryId: str | None
 
 

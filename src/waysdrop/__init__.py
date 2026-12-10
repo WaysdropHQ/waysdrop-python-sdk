@@ -1,6 +1,11 @@
 """Waysdrop Partner API SDK for Python."""
 
 from waysdrop.types import (
+    CreatePackageBody,
+    EditPackageBody,
+    PackageWeightDetail,
+    PackageWeightInput,
+    PackageWeightUnit,
     FleetType,
     CityLocation,
     StateLocation,
@@ -45,7 +50,12 @@ __all__ = [
     "CountryLocation",
     "CreateDeliveryResponse",
     "DeliveryDetail",
+    "CreatePackageBody",
     "DeliveryPackage",
+    "EditPackageBody",
+    "PackageWeightDetail",
+    "PackageWeightInput",
+    "PackageWeightUnit",
     "DeliverySummary",
     "ExchangeRateResponse",
     "FleetType",
