@@ -70,6 +70,26 @@ def test_parse_webhook():
 def test_waysdrop_error():
     err = errors.WaysdropError("quota", status_code=429, quota={"limit": 1000})
     assert err.status_code == 429
+    assert err.code is None
+
+
+def test_waysdrop_error_code_for_removed_size():
+    err = errors.WaysdropError(
+        "Package size is no longer accepted. Send weight {value, unit} instead",
+        status_code=400,
+        details={"code": "PACKAGE_SIZE_REMOVED", "field": "size"},
+    )
+    assert err.code == "PACKAGE_SIZE_REMOVED"
+
+
+def test_package_types_have_weight_not_size():
+    types_mod = sys.modules["waysdrop.types"]
+    assert set(types_mod.PackageWeightUnit.__args__) == {"kg", "g", "lb", "t", "l"}
+    assert not hasattr(types_mod, "PackageSize")
+    assert "size" not in types_mod.DeliveryPackage.__annotations__
+    assert "weightDetail" in types_mod.DeliveryPackage.__annotations__
+    assert types_mod.CreatePackageBody.__required_keys__ >= {"name", "quantity", "weight"}
+    assert types_mod.EditPackageBody.__required_keys__ == {"packageId"}
 
 
 OAUTH_FIXTURE = json.loads(
@@ -114,6 +134,8 @@ if __name__ == "__main__":
     test_verify_signature()
     test_parse_webhook()
     test_waysdrop_error()
+    test_waysdrop_error_code_for_removed_size()
+    test_package_types_have_weight_not_size()
     test_oauth_client_id()
     test_oauth_pkce_vector()
     test_oauth_build_authorize_url()

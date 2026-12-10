@@ -7,6 +7,8 @@ from typing import Mapping, cast
 import httpx
 
 from waysdrop.types import (
+    CreatePackageBody,
+    EditPackageBody,
     FleetType,
     CityLocation,
     StateLocation,
@@ -81,8 +83,14 @@ class WaysdropClient:
     def cancel_delivery_request(self, delivery_id: str) -> CancelDeliveryResponse:
         return cast(CancelDeliveryResponse, self._post(f"/api/request/{delivery_id}/cancel", {}))
 
-    def create_or_update_package(self, body: dict, *, currency: str | None = None) -> DeliveryPackage:
-        return cast(DeliveryPackage, self._post("/api/package", self._with_currency(body, currency), currency=currency))
+    def create_or_update_package(
+        self, body: CreatePackageBody | EditPackageBody, *, currency: str | None = None
+    ) -> DeliveryPackage:
+        """Create (weight {value, unit} required) or edit a package. `size` was removed in API 3.0.0."""
+        return cast(
+            DeliveryPackage,
+            self._post("/api/package", self._with_currency(dict(body), currency), currency=currency),
+        )
 
     def delete_package(self, package_id: str) -> None:
         self._request("DELETE", f"/api/package/{package_id}")

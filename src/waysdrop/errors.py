@@ -22,6 +22,9 @@ class WaysdropError(Exception):
         self.details = details
         self.quota = quota
         self.path = path
+        # The API's machine-readable code (details.code), e.g. PACKAGE_SIZE_REMOVED.
+        code = (details or {}).get("code")
+        self.code: Optional[str] = code if isinstance(code, str) else None
 
 
 def infer_key_type(api_key: str) -> ApiKeyType:
