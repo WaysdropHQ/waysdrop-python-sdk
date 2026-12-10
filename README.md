@@ -43,9 +43,27 @@ with WaysdropClient(
     account = client.get_account()
 ```
 
-Async variant: `AsyncWaysdropClient` (currently exposes `get_account` and `list_fleet_types`; extend as needed or use sync client for full coverage).
+Async variant: `AsyncWaysdropClient` (currently exposes `get_account`, `list_fleet_types`, `quote_multi_stop_delivery` and `create_multi_stop_delivery`; extend as needed or use sync client for full coverage).
 
-Errors raise `WaysdropError` with `status_code`, `message`, `details`, and `quota`.
+Errors raise `WaysdropError` with `status_code`, `message`, `details`, `quota`, `code`, `field`, `reason` and `retry_after_seconds`. `RECIPIENT_PHONE_REQUIRED` raises the subclass `RecipientPhoneRequiredError`.
+
+```python
+from waysdrop import RecipientPhoneRequiredError, WaysdropError, is_waysdrop_error
+
+try:
+    client.create_multi_stop_delivery(body, idempotency_key=key)
+except RecipientPhoneRequiredError as err:
+    print(f"Add a phone to drop-off {err.dropoff_index}", err.field)
+except WaysdropError as err:
+    if is_waysdrop_error(err, "INSUFFICIENT_FUNDS"):
+        ...  # Top up the merchant wallet; nothing was charged.
+    elif is_waysdrop_error(err, "IDEMPOTENCY_REQUEST_IN_PROGRESS"):
+        ...  # Retry the same call, with the same key, after err.retry_after_seconds.
+    else:
+        print(err.status_code, err.code, err.field, err.reason, err)
+```
+
+`err.code` is `details.code` (`MULTI_STOP_ERROR_STATUS` lists the multi-stop codes with their status), `err.field` and `err.reason` are `details.field` and `details.reason`, and `err.retry_after_seconds` comes from `Retry-After`. New codes can appear: fall back on `err.status_code`.
 
 ---
 
@@ -129,6 +147,79 @@ created = client.create_delivery_request(
     currency="NGN",
 )
 ```
+
+### Multi-stop deliveries
+
+Up to 10 pickups and 20 drop-offs (21 stops) as **one delivery for one courier**. Quote first (free), then book the quote, or book the stops directly. Secret key only. Both methods exist on `WaysdropClient` and `AsyncWaysdropClient`.
+
+| SDK method                                                               | HTTP                         | Returns                   |
+| ------------------------------------------------------------------------ | ---------------------------- | ------------------------- |
+| `quote_multi_stop_delivery(body)`                                        | `POST /api/deliveries/quote` | `MultiStopQuote`          |
+| `create_multi_stop_delivery(body, *, idempotency_key, currency=None)`    | `POST /api/deliveries`       | `MultiStopDeliveryResult` |
+
+```python
+import uuid
+
+from waysdrop import RecipientPhoneRequiredError, is_v2, minor_units, parse_minor_units
+
+# 1. Packages carry their weight: {"value", "unit"} with kg, g, lb, t or l.
+shoes = client.create_or_update_package({"name": "Shoes", "quantity": 1, "weight": {"value": "1.2", "unit": "kg"}})
+rice = client.create_or_update_package({"name": "Rice", "quantity": 2, "weight": {"value": "25", "unit": "kg"}})
+
+# 2. Quote: refs name your pickups and packages; each package is collected once and delivered once.
+quote = client.quote_multi_stop_delivery(
+    {
+        "pickups": [
+            {
+                "ref": "shop",
+                "address": {"address": "12 Allen Avenue, Ikeja, Lagos"},
+                "packages": [
+                    {"ref": "shoes", "packageId": shoes["id"]},
+                    {"ref": "rice", "packageId": rice["id"]},
+                ],
+            }
+        ],
+        "dropoffs": [
+            {
+                "address": {"address": "45 Admiralty Way, Lekki, Lagos"},
+                "recipient": {"name": "Ada Obi", "phone": "+2348000000000"},
+                "packageRefs": ["shoes"],
+            },
+            {
+                "address": {"address": "7 Awolowo Road, Ikoyi, Lagos"},
+                "recipient": {"name": "Tunde Bello", "phone": "+2348000000001"},
+                "packageRefs": ["rice"],
+                # Collect NGN 15,000.00 for the goods before handing over.
+                "payOnDelivery": {"amount": minor_units(1_500_000, "NGN")},
+            },
+        ],
+    }
+)
+print(quote["total"])  # {"amountMinor": "750000", "currency": "NGN"}: integer minor units
+print(parse_minor_units(quote["total"]))  # 750000
+
+# 3. Book it within 15 minutes. One idempotency key per booking; reuse it on every retry.
+idempotency_key = str(uuid.uuid4())
+try:
+    booked = client.create_multi_stop_delivery(
+        {"quoteId": quote["quoteId"], "payment": {"method": "WALLET"}, "externalReference": "order-48291"},
+        idempotency_key=idempotency_key,
+    )
+    if booked["payment"] and booked["payment"]["status"] == "PENDING":
+        ...  # CHECKOUT: send your customer to booked["payment"]["checkoutUrl"]
+    delivery = client.get_delivery(booked["delivery"]["id"])
+    if is_v2(delivery):
+        for stop in delivery["stops"]:
+            print(stop["kind"], stop["status"])
+except RecipientPhoneRequiredError as err:
+    ...  # A drop-off needs its delivery code but has no phone: err.field, err.dropoff_index
+```
+
+- **Either/or:** send `quoteId` (the price you were quoted) **or** `pickups` and `dropoffs` (priced now). The `TypedDict`s (`CreateFromQuote`, `CreateFromStops`) refuse, for a type checker, a stop option beside a `quoteId`, `callbackUrl` with `WALLET`, and a `SCHEDULED` time without a `slot`. Nothing is checked at runtime beyond the idempotency key.
+- **Delivery codes:** each drop-off completes with its recipient's code, so each needs `recipient.phone` (or `address.contactPhone`). `requireDeliveryProofCode: False` turns codes off, except when any drop-off has `payOnDelivery`. Otherwise the create is a 422 `RecipientPhoneRequiredError`. The quote checks only pay-on-delivery drops, because the code setting comes with the create.
+- **One courier:** drop-offs with a different `fleetTypeId`, timing or `courier` are 400 `STOPS_INVALID_INPUT` (`err.reason`: `VEHICLES_DIFFER`, `TIMING` or `COURIERS_DIFFER`). Book them as separate deliveries.
+- **Money** is `MoneyWire` (`amountMinor` is an integer string). Use `parse_minor_units` and `minor_units`; never parse it as a float.
+- **Reads:** `get_delivery` returns `engine`; `is_v2(delivery)` narrows to a V2 delivery with `stops` (visiting order), `planVersion` and `outcome` (`ALL`, `SOME` or `NONE` of the drop-offs completed, once delivered). `list_deliveries` items have `engine` and `stopCount`.
 
 ### Wallet & payments
 

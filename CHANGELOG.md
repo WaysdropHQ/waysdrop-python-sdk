@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0 (API 3.0.0)
+
+- **Multi-stop deliveries:** `quote_multi_stop_delivery(body)` (`POST /api/deliveries/quote`) and `create_multi_stop_delivery(body, *, idempotency_key, currency=None)` (`POST /api/deliveries`, `Idempotency-Key` required and checked before any request), on `WaysdropClient` and `AsyncWaysdropClient`. Strict request `TypedDict`s: a quote **or** stops, `WALLET` with `walletCurrency` or `CHECKOUT` with `callbackUrl`, `SCHEDULED` only with a `slot`, and a `CourierChoice` union that requires each mode's id.
+- **Typed errors:** `RecipientPhoneRequiredError` (422 `RECIPIENT_PHONE_REQUIRED`, with `field`, `reason` and `dropoff_index`), `MULTI_STOP_ERROR_STATUS`, `is_waysdrop_error(err, code)`, and `WaysdropError.field`, `.reason` and `.retry_after_seconds` (from `Retry-After`). The async client now keeps the error `path` too.
+- **Money:** `MoneyWire` / `MoneyInput` in integer minor units (strings), with `parse_minor_units` (to `int`) and `minor_units` (from `int`).
+- **Reads:** `DeliveryDetail` gains `engine`, and on `V2` `stops` (`DeliveryStop`, the same object as `delivery.stop.*` webhooks), `planVersion` and `outcome` (`is_v2`). `ListDeliveriesResponse["data"]` is now `list[DeliveryListItem]` (the summary the API returns, with `engine` and `stopCount`); it was typed as `list[DeliveryDetail]`. `get_delivery` percent-encodes the id.
+- **Type fixes to match the server:** `DeliveryType` is `P2P | ORDER | ERRAND` (`STORE` and `PERSONAL` never existed); `RouteType` is the server's enum (`INTRA_CITY` never existed; `INTER_REGION`, `INTER_CONTINENT` added); `DeliveryStatus` drops `ACCEPTED` and gains `REASSIGNING`, `PACKAGE_ASSIGNED`, `ORDER_*` and `AWAITING_CONFIRMATION`.
+- **Fix: Python 3.9 and 3.10.** The package declares 3.9+ but imported `NotRequired` from `typing`, which has it only from 3.11, so `import waysdrop` failed on 3.9 and 3.10. It now comes from `typing_extensions` when `typing` lacks it, and `typing_extensions>=4.7.0` is a dependency on Python below 3.11 (`pyproject.toml`).
+- `waysdrop.__version__` was stale (`1.2.0`); it now matches the package version.
+
 ## 2.0.0 (API 3.0.0)
 
 - **Breaking:** package `size` is removed (`PackageSize` and `DeliveryPackage.size` are gone; the API answers a body carrying it with `400 PACKAGE_SIZE_REMOVED`).
