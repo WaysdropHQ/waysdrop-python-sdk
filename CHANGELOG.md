@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (API 3.1.0)
+
+- **Storefront API** as `client.storefront` on `WaysdropClient` and `AsyncWaysdropClient`, grouped as `catalogue` (stores, branches, products, offers, product sync), `stock` (read, and set with `expected`), `shoppers` (sign-in code, verify, `me`), `orders` (quote, create, get) and `returns` (get, quote, book). `TypedDict`s for every request, response and row result (a stock row, a bag item, a delivery and a sign-in contact are unions of the valid shapes).
+- The shopper token is passed per call (`shopper_token=`, sent as `X-Shopper-Token`); routes that need it raise before any request without one. `stock.set`, `catalogue.sync_products`, `orders.create` and `returns.book` need an `idempotency_key`, checked the same way.
+- `STOREFRONT_ERROR_STATUS` (each Storefront `details.code` with its HTTP status). A store that is suspended, inactive or switched off is `403 STORE_NOT_TRADING` on every call except `catalogue.list_stores`.
+- Storefront webhook v2 types: `STOREFRONT_WEBHOOK_EVENT_TYPES`, `StorefrontWebhookEvent` and `is_storefront_webhook_event`.
+
 ## 2.1.0 (API 3.0.0)
 
 - **Multi-stop deliveries:** `quote_multi_stop_delivery(body)` (`POST /api/deliveries/quote`) and `create_multi_stop_delivery(body, *, idempotency_key, currency=None)` (`POST /api/deliveries`, `Idempotency-Key` required and checked before any request), on `WaysdropClient` and `AsyncWaysdropClient`. Strict request `TypedDict`s: a quote **or** stops, `WALLET` with `walletCurrency` or `CHECKOUT` with `callbackUrl`, `SCHEDULED` only with a `slot`, and a `CourierChoice` union that requires each mode's id.
