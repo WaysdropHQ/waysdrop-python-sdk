@@ -221,6 +221,85 @@ except RecipientPhoneRequiredError as err:
 - **Money** is `MoneyWire` (`amountMinor` is an integer string). Use `parse_minor_units` and `minor_units`; never parse it as a float.
 - **Reads:** `get_delivery` returns `engine`; `is_v2(delivery)` narrows to a V2 delivery with `stops` (visiting order), `planVersion` and `outcome` (`ALL`, `SOME` or `NONE` of the drop-offs completed, once delivered). `list_deliveries` items have `engine` and `stopCount`.
 
+### Storefront (sell your own store on your own site)
+
+`client.storefront` is the Storefront API (`/api/stores`, API 3.1.0): your account's own stores only, secret key only, from your server. It is on `WaysdropClient` and on `AsyncWaysdropClient` (the same calls, awaited). Lists are pages of `{"items": [...], "page": {"limit", "nextCursor"}}`; pass `nextCursor` back as `cursor`. Money is `{"amountMinor", "currency"}` (use `parse_minor_units`). These routes never take the client's `display_currency`: pass `currency` where a call has it. Pass the shopper token per call as `shopper_token` (sent as `X-Shopper-Token`, never in the URL); a missing or empty one, or a malformed `idempotency_key`, raises before any request.
+
+| SDK method                                                                 | HTTP                                    | Returns                                  |
+| -------------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------- |
+| `catalogue.list_stores(*, limit, cursor)`                                  | `GET /api/stores`                       | `StorefrontPage[StorefrontStore]`        |
+| `catalogue.get_store(store_id)`                                            | `GET /api/stores/{storeId}`             | `StorefrontStore`                        |
+| `catalogue.list_branches(store_id, *, limit, cursor)`                      | `GET .../branches`                      | `StorefrontPage[StorefrontBranch]`       |
+| `catalogue.list_products(store_id, *, limit, cursor, q, category, tags, ids, updated_since, currency)` | `GET .../products` | `StorefrontPage[StorefrontProduct]` |
+| `catalogue.get_product(store_id, id_or_slug, *, currency)`                 | `GET .../products/{idOrSlug}`           | `StorefrontProduct`                      |
+| `catalogue.list_offers(store_id, *, limit, cursor, currency)`              | `GET .../offers`                        | `StorefrontPage[StorefrontOffer]`        |
+| `catalogue.sync_products(store_id, body, *, idempotency_key)`              | `POST .../products/sync`                | `StorefrontProductSyncResult`            |
+| `stock.list(store_id, branch_id, *, limit, cursor)`                        | `GET .../branches/{branchId}/stock`     | `StorefrontPage[StorefrontBranchStock]`  |
+| `stock.set(store_id, branch_id, rows, *, idempotency_key)`                 | `PUT .../branches/{branchId}/stock`     | `StorefrontStockPushResult`              |
+| `shoppers.send_code(store_id, body)`                                       | `POST .../shoppers/login-code`          | `StorefrontLoginCodeSent`                |
+| `shoppers.verify(store_id, body)`                                          | `POST .../shoppers/verify`              | `StorefrontShopperSession`               |
+| `shoppers.me(store_id, *, shopper_token, limit, cursor)`                   | `GET .../shoppers/me`                   | `StorefrontShopper`                      |
+| `orders.quote(store_id, body, *, shopper_token=None)`                      | `POST .../quote`                        | `StorefrontBagQuote`                     |
+| `orders.create(store_id, body, *, shopper_token, idempotency_key)`         | `POST .../orders`                       | `StorefrontOrderPlaced`                  |
+| `orders.get(store_id, order_id, *, shopper_token=None)`                    | `GET .../orders/{orderId}`              | `StorefrontOrder`                        |
+| `returns.get(store_id, order_id, *, shopper_token)`                        | `GET .../orders/{orderId}/return`       | `StorefrontReturn`                       |
+| `returns.quote(store_id, order_id, body, *, shopper_token)`                | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote`                 |
+| `returns.book(store_id, order_id, body, *, shopper_token, idempotency_key)` | `POST .../orders/{orderId}/return`     | `StorefrontReturn`                       |
+
+A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` on every call except `catalogue.list_stores` (`is_waysdrop_error(err, "STORE_NOT_TRADING")`).
+
+```python
+import uuid
+from waysdrop import WaysdropClient, is_waysdrop_error
+
+sf = WaysdropClient(api_key).storefront
+store_id = "0193b2f4-0000-7000-8000-00000000b001"
+
+# Stock: send `expected` (the count you read) so a sale on Waysdrop since then is never undone.
+pushed = sf.stock.set(
+    store_id, store_id, [{"sku": "BX-M-BLK", "available": 7, "expected": 5}], idempotency_key=str(uuid.uuid4())
+)
+for row in pushed["items"]:
+    if row["status"] == "CONFLICT":
+        ...  # row["index"]: Waysdrop's count is now row["available"]; read again
+
+# Sign the shopper in, quote, order.
+sent = sf.shoppers.send_code(store_id, {"phone": "+2348000000000", "shopperIp": request_ip})
+session = sf.shoppers.verify(store_id, {"phone": "+2348000000000", "loginId": sent["loginId"], "code": code})
+token = session["shopperToken"]
+
+items = [{"variantId": "0193b2f4-0000-7000-8000-00000000e301", "quantity": 1}]
+delivery = {"method": "DELIVERY", "address": {"address": "1 Example Road, Ikeja"}, "speed": "STANDARD"}
+quote = sf.orders.quote(store_id, {"items": items, "delivery": delivery}, shopper_token=token)
+
+checkout_key = str(uuid.uuid4())  # one per checkout, reused on every retry
+try:
+    placed = sf.orders.create(
+        store_id,
+        {
+            "items": items,
+            "delivery": delivery,
+            "expectedTotalMinor": quote["expectedTotalMinor"],
+            "currency": quote["currency"],
+            "returnUrl": "https://shop.example/thanks",
+            "cancelUrl": "https://shop.example/bag",
+        },
+        shopper_token=token,
+        idempotency_key=checkout_key,
+    )
+    # send the shopper to placed["paymentUrl"]; on return, read the order: the return is not proof of payment
+except Exception as err:
+    if is_waysdrop_error(err, "TOTAL_CHANGED"):
+        ...  # quote again and show the new total
+    else:
+        raise
+```
+
+- **One thing per request shape** (for a type checker; the SDK sends what you give it): a stock row names one of `sku`, `variantId` and `productId` (the server answers `ONE_IDENTIFIER` otherwise); a bag item is a `variantId` (with an optional `productId`) or a `productId` alone; a delivery is `StorefrontDeliveryNow` (no date or slot), `StorefrontDeliveryScheduled` (`date` and `slot`) or `StorefrontPickup` (`branchId` and `notes` only); a sign-in contact is exactly one of `phone` and `email`.
+- **Row results are not errors:** `stock.set` and `catalogue.sync_products` answer 200 even when rows fail; read each row's `status` and `error`.
+- **Errors:** `STOREFRONT_ERROR_STATUS` maps each `details.code` to its HTTP status; `err.retry_after_seconds` is the `Retry-After` of a 429.
+- **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`). After you verify the signature of the raw body, `is_storefront_webhook_event(event, "inventory.updated")` narrows a parsed event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `data["object"]["reload"]` again.
+
 ### Wallet & payments
 
 | Method                                     | HTTP                                            | Returns                   |

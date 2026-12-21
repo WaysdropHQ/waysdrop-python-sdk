@@ -34,6 +34,7 @@ from waysdrop.types import (
     CreateMultiStopDelivery,
 )
 from waysdrop.errors import infer_base_url, validate_api_key, waysdrop_error_from
+from waysdrop.storefront import AsyncStorefrontApi, StorefrontApi, StorefrontCall
 
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,255}")
 
@@ -65,6 +66,9 @@ class WaysdropClient:
         self._display_currency = display_currency
         self._correlation_id = correlation_id
         self._client = client or httpx.Client(timeout=timeout)
+        # The Storefront API (/api/stores): sell your own stores on your own site. Secret key only.
+        # Its routes never take the client's display currency: pass `currency` where a call has it.
+        self.storefront = StorefrontApi(self._storefront_send)
 
     def close(self) -> None:
         self._client.close()
@@ -188,6 +192,16 @@ class WaysdropClient:
             self._get(f"/api/payments/by-external-reference/{encoded}"),
         )
 
+    def _storefront_send(self, call: StorefrontCall) -> object:
+        return self._request(
+            call.method,
+            call.path,
+            params=call.params,
+            json=cast("dict | None", call.body),
+            headers=call.headers,
+            display_currency=False,
+        )
+
     def _with_currency(self, body: dict, currency: str | None) -> dict:
         c = currency or self._display_currency
         if c and "currency" not in body:
@@ -222,6 +236,7 @@ class WaysdropClient:
         params: Mapping[str, object] | None = None,
         json: dict | None = None,
         headers: Mapping[str, str] | None = None,
+        display_currency: bool = True,
     ) -> object:
         # Caller headers first, so they can never override auth.
         headers = {**(headers or {}), "api-key": self._api_key, "Accept": "application/json"}
@@ -229,7 +244,7 @@ class WaysdropClient:
             headers["X-Correlation-Id"] = self._correlation_id
 
         query = dict(params or {})
-        if method == "GET" and self._display_currency and "currency" not in query:
+        if display_currency and method == "GET" and self._display_currency and "currency" not in query:
             query.setdefault("currency", self._display_currency)
 
         response = self._client.request(
@@ -276,6 +291,8 @@ class AsyncWaysdropClient:
         self._display_currency = display_currency
         self._correlation_id = correlation_id
         self._client = client or httpx.AsyncClient(timeout=timeout)
+        # The Storefront API (/api/stores). Its routes never take the display currency.
+        self.storefront = AsyncStorefrontApi(self._storefront_send)
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -309,6 +326,15 @@ class AsyncWaysdropClient:
                 json=cast(dict, body),
                 headers={"Idempotency-Key": key},
             ),
+        )
+
+    async def _storefront_send(self, call: StorefrontCall) -> object:
+        return await self._arequest(
+            call.method,
+            call.path,
+            params=call.params,
+            json=cast("dict | None", call.body),
+            headers=call.headers,
         )
 
     async def _arequest(
