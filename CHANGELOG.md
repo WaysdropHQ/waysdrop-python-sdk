@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (API 3.1.0)
+## 2.2.0 (API 3.1.0)
 
 - **Storefront API** as `client.storefront` on `WaysdropClient` and `AsyncWaysdropClient`, grouped as `catalogue` (stores, branches, products, offers, product sync), `stock` (read, and set with `expected`), `shoppers` (sign-in code, verify, `me`), `orders` (quote, create, get) and `returns` (get, quote, book). `TypedDict`s for every request, response and row result (a stock row, a bag item, a delivery and a sign-in contact are unions of the valid shapes).
 - The shopper token is passed per call (`shopper_token=`, sent as `X-Shopper-Token`); routes that need it raise before any request without one. `stock.set`, `catalogue.sync_products`, `orders.create` and `returns.book` need an `idempotency_key`, checked the same way.
