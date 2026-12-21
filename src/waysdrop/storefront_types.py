@@ -229,6 +229,7 @@ class StorefrontOffer(TypedDict):
     minSpend: Optional[MoneyWire]
     maxSpend: Optional[MoneyWire]
     products: list[StorefrontOfferProduct]
+    # Only EVERYONE and PAST_BUYERS (a delivered order from this store) are listed.
     audience: Union[Literal["EVERYONE", "PAST_BUYERS"], str]
     endsAt: Optional[str]
 
@@ -248,7 +249,9 @@ class StorefrontBranchStock(TypedDict):
 
 class _StockRowCount(TypedDict):
     available: int  # a whole count, not a change
-    expected: NotRequired[int]  # the `available` you last read: compare-and-set
+    # The `available` you last read, as listed (min(product, variant) for a variant capped by
+    # its product): the row is set only if the listed figure is still that, read under the lock.
+    expected: NotRequired[int]
 
 
 class StorefrontStockRowBySku(_StockRowCount):
@@ -289,6 +292,7 @@ class StorefrontStockRowError(TypedDict):
 class StorefrontStockResult(TypedDict):
     index: int  # the row's place in your request
     status: Union[Literal["UPDATED", "UNCHANGED", "CONFLICT", "FAILED"], str]
+    # The count now; on CONFLICT, the current listed `available`, read under the lock.
     available: Optional[int]
     error: Optional[StorefrontStockRowError]
 

@@ -314,7 +314,8 @@ class StorefrontCatalogue:
         cursor: Optional[str] = None,
         currency: Optional[str] = None,
     ) -> StorefrontPage[StorefrontOffer]:
-        """`GET .../offers`."""
+        """`GET .../offers`: offers checkout applies by itself and the store pays for (never
+        Waysdrop-funded ones), audiences EVERYONE and PAST_BUYERS only; a page can be short."""
         return cast("StorefrontPage[StorefrontOffer]", self._send(_list_offers(store_id, limit, cursor, currency)))
 
     def sync_products(
