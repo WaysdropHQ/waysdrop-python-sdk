@@ -174,6 +174,9 @@ MALFORMED = [
     f"t={T},v1={SIG1}," + "x" * 1024,
     # Not in the spec list: a trailing newline and non-ASCII digits are not digits.
     f"t={T}\n,v1={SIG1}",
+    f"t={T},v1={SIG1}\n",
+    f"t={T},v1={SIG1},x=\u00e9",
+    f"t={T},v1={SIG1},x=" + "\u00e9" * 600,
     f"t={T}\u0663,v1={SIG1}",
 ]
 
@@ -264,6 +267,14 @@ def test_construct_signed_but_not_json_is_invalid_json(body):
 
 def test_construct_signed_invalid_utf8_bytes_is_invalid_json():
     body = b'{"a":"\xff"}'
+    assert (
+        outcome(lambda: construct_webhook_event_v2(body, sign([S1], T, body), S1, now=at(T)))
+        == "INVALID_JSON"
+    )
+
+
+@pytest.mark.parametrize("body", [b"\xef\xbb\xbf{}", b"[NaN]", b"[Infinity]", b'{"a":-Infinity}'])
+def test_construct_bom_nan_and_infinity_bytes_are_invalid_json(body):
     assert (
         outcome(lambda: construct_webhook_event_v2(body, sign([S1], T, body), S1, now=at(T)))
         == "INVALID_JSON"

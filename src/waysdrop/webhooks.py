@@ -134,8 +134,8 @@ _MAX_HEADER_LENGTH = 1024
 _MAX_V1_SIGNATURES = 8
 # `[0-9]`, not `\d` (which matches other scripts' digits), and fullmatch, not `$`
 # (which allows a trailing newline).
-_TIMESTAMP = re.compile(r"[0-9]{1,12}")
-_V1_HEX = re.compile(r"[0-9a-f]{64}")
+_TIMESTAMP = re.compile(r"[0-9]{1,12}", re.ASCII)
+_V1_HEX = re.compile(r"[0-9a-f]{64}", re.ASCII)
 
 
 def _malformed() -> WebhookSignatureError:
@@ -151,7 +151,8 @@ def _parse_signature_header(header: str) -> tuple[int, str, list[bytes]]:
 
     Returns the timestamp, the `t` digits as sent (the MAC covers that text) and
     the signatures as raw bytes."""
-    if len(header) > _MAX_HEADER_LENGTH:
+    # Any non-ASCII character is malformed, so the character count is the byte count.
+    if len(header) > _MAX_HEADER_LENGTH or not header.isascii():
         raise _malformed()
     timestamp_text: Optional[str] = None
     signatures: list[bytes] = []
