@@ -345,6 +345,31 @@ if is_webhook_event(envelope, "p2p.delivery.created"):
     tracking_id = envelope["data"]["trackingId"]
 ```
 
+### Webhooks v2 (`Waysdrop-Signature`)
+
+v2 deliveries are signed per endpoint: the header is `t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where `v1` is the lowercase hex HMAC-SHA256 (key: the whole `whsec_...` secret string, prefix included) of `"<t>.<raw body>"`. Verify the **raw** request body (the exact bytes received), never a re-serialised object.
+
+```python
+from waysdrop import WebhookSignatureError, construct_webhook_event_v2
+
+try:
+    event = construct_webhook_event_v2(
+        request.body,  # bytes, unchanged
+        request.headers.get("Waysdrop-Signature"),
+        [os.environ.get("WAYSDROP_WEBHOOK_SECRET"), os.environ.get("WAYSDROP_WEBHOOK_SECRET_PREVIOUS")],
+    )
+except WebhookSignatureError as err:
+    # err.reason: MISSING_HEADER, NO_SECRETS, MALFORMED_HEADER,
+    # TIMESTAMP_OUT_OF_TOLERANCE, SIGNATURE_MISMATCH or INVALID_JSON
+    return Response(status=400)
+```
+
+- `verify_webhook_v2(raw_body, header, secret_or_secrets, *, tolerance_seconds=300, now=None)` only verifies; `construct_webhook_event_v2` verifies, then parses the body (`INVALID_JSON` when it is signed but not JSON).
+- Pass every live secret during a rotation (current and previous): the header carries one `v1` per active secret, and every secret is compared with every `v1` in constant time. Empty or unset secrets are skipped (none left is `NO_SECRETS`).
+- The timestamp must be within `tolerance_seconds` (default 300, both past and future). `now` returns unix **seconds**, for tests. A bad option raises `ValueError`, never passes.
+- The error message never contains the body, the header, a signature or a secret. Do not log them either.
+- `is_webhook_signature_error(err, reason=None)` checks the type and optionally the reason. The legacy `verify_signature` is unchanged.
+
 ---
 
 ## Types

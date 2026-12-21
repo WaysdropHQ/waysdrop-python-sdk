@@ -84,7 +84,23 @@ from waysdrop.errors import (
     waysdrop_error_from,
 )
 from waysdrop.money import minor_units, parse_minor_units
-from waysdrop.webhooks import is_webhook_event, parse_webhook, parse_webhook_event, verify_signature
+from waysdrop.webhooks import (
+    WEBHOOK_SIGNATURE_ERROR_REASONS,
+    WEBHOOK_V2_DEFAULT_TOLERANCE_SECONDS,
+    WEBHOOK_V2_SIGNATURE_HEADER,
+    WebhookEventAccountV2,
+    WebhookEventV2,
+    WebhookSecretsV2,
+    WebhookSignatureError,
+    WebhookSignatureErrorReason,
+    construct_webhook_event_v2,
+    is_webhook_event,
+    is_webhook_signature_error,
+    parse_webhook,
+    parse_webhook_event,
+    verify_signature,
+    verify_webhook_v2,
+)
 
 from waysdrop.storefront_types import (
     StorefrontActiveReturn,
@@ -246,6 +262,17 @@ __all__ = [
     "parse_webhook",
     "parse_webhook_event",
     "is_webhook_event",
+    "verify_webhook_v2",
+    "construct_webhook_event_v2",
+    "is_webhook_signature_error",
+    "WebhookSignatureError",
+    "WebhookSignatureErrorReason",
+    "WebhookEventV2",
+    "WebhookEventAccountV2",
+    "WebhookSecretsV2",
+    "WEBHOOK_SIGNATURE_ERROR_REASONS",
+    "WEBHOOK_V2_DEFAULT_TOLERANCE_SECONDS",
+    "WEBHOOK_V2_SIGNATURE_HEADER",
     "AccountSummary",
     "CancelDeliveryResponse",
     "CityLocation",

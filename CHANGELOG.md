@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.0 (unreleased)
+
+- **Webhooks v2 verification:** `verify_webhook_v2(raw_body, header, secret_or_secrets, *, tolerance_seconds=300, now=None)` and `construct_webhook_event_v2(...)` (verify, then parse into `WebhookEventV2`) check the `Waysdrop-Signature` header (`t=<unix seconds>,v1=<hex>[,v1=<hex>]`) against the raw body with `hmac.compare_digest`. Several secrets are accepted for a rotation. A failure raises `WebhookSignatureError` with `.reason` (`MISSING_HEADER`, `NO_SECRETS`, `MALFORMED_HEADER`, `TIMESTAMP_OUT_OF_TOLERANCE`, `SIGNATURE_MISMATCH`, `INVALID_JSON`); bad options raise `ValueError`. Same algorithm and vectors as the Node SDK. `verify_signature` (the v1 API-key webhooks) is unchanged.
+
 ## 2.2.0 (API 3.1.0)
 
 - **Storefront API** as `client.storefront` on `WaysdropClient` and `AsyncWaysdropClient`, grouped as `catalogue` (stores, branches, products, offers, product sync), `stock` (read, and set with `expected`), `shoppers` (sign-in code, verify, `me`), `orders` (quote, create, get) and `returns` (get, quote, book). `TypedDict`s for every request, response and row result (a stock row, a bag item, a delivery and a sign-in contact are unions of the valid shapes).
