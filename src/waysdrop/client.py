@@ -97,8 +97,22 @@ class WaysdropClient:
     def get_pricing(self, body: dict, *, currency: str | None = None) -> PricingResponse:
         return cast(PricingResponse, self._post("/api/pricing", self._with_currency(body, currency), currency=currency))
 
-    def create_delivery_request(self, body: dict, *, currency: str | None = None) -> CreateDeliveryResponse:
-        return cast(CreateDeliveryResponse, self._post("/api/request", self._with_currency(body, currency), currency=currency))
+    def create_delivery_request(
+        self, body: dict, *, currency: str | None = None, idempotency_key: str | None = None
+    ) -> CreateDeliveryResponse:
+        """Create a delivery (`POST /api/request`).
+
+        `idempotency_key` (optional, ^[A-Za-z0-9_.:-]{1,255}$, checked before any request) makes a
+        retry safe: use one per delivery and send the same one on every retry. A repeat returns the
+        first delivery and charges nothing again; without a key every call creates one.
+        """
+        headers = None if idempotency_key is None else {"Idempotency-Key": _check_idempotency_key(idempotency_key)}
+        return cast(
+            CreateDeliveryResponse,
+            self._post_json(
+                "/api/request", self._with_currency(body, currency), currency=currency, headers=headers
+            ),
+        )
 
     def cancel_delivery_request(self, delivery_id: str) -> CancelDeliveryResponse:
         return cast(CancelDeliveryResponse, self._post(f"/api/request/{delivery_id}/cancel", {}))
