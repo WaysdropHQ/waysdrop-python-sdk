@@ -304,6 +304,50 @@ def test_returns_status_quote_and_book_paths():
     assert all(r.headers["X-Shopper-Token"] == TOKEN for r in stub.requests)
 
 
+# Price offers: paths, headers and bodies; nothing is sent without a token or a key.
+def test_price_offers_paths_headers_and_bodies():
+    stub = Stub(200, {})
+    po = stub.client(display_currency="USD").storefront.price_offers
+    write = {"shopper_token": TOKEN, "idempotency_key": "offer-1"}
+    po.bounds(STORE, variant_id="v1", quantity=2, shopper_token=TOKEN)
+    po.list(STORE, shopper_token=TOKEN, limit=5)
+    po.get(STORE, "o1", shopper_token=TOKEN)
+    po.make(STORE, {"variantId": "v1", "quantity": 2, "unitPriceMinor": "900000"}, **write)
+    po.accept(STORE, "o1", **write)
+    po.counter(STORE, "o1", "950000", **write)
+    po.decline(STORE, "o1", **write)
+    po.decline(STORE, "o1", reason="OTHER", note="n", **write)
+    po.withdraw(STORE, "o1", **write)
+    at = f"/api/stores/{STORE}/price-offers"
+    assert stub.lines() == [
+        f"GET {at}/bounds?variantId=v1&quantity=2",
+        f"GET {at}?limit=5",
+        f"GET {at}/o1",
+        f"POST {at}",
+        f"POST {at}/o1/accept",
+        f"POST {at}/o1/counter",
+        f"POST {at}/o1/decline",
+        f"POST {at}/o1/decline",
+        f"POST {at}/o1/withdraw",
+    ]
+    assert all(r.headers["X-Shopper-Token"] == TOKEN for r in stub.requests)
+    assert [r.headers.get("Idempotency-Key") for r in stub.requests] == [None] * 3 + ["offer-1"] * 6
+    assert [json.loads(r.content) if r.content else None for r in stub.requests[3:]] == [
+        {"variantId": "v1", "quantity": 2, "unitPriceMinor": "900000"},
+        None,
+        {"unitPriceMinor": "950000"},
+        {},
+        {"reason": "OTHER", "note": "n"},
+        None,
+    ]
+    sent = len(stub.requests)
+    with pytest.raises(ValueError):
+        po.get(STORE, "o1", shopper_token="")
+    with pytest.raises(ValueError):
+        po.accept(STORE, "o1", shopper_token=TOKEN, idempotency_key="bad key")
+    assert len(stub.requests) == sent
+
+
 # 12. Errors: details.code, extras and Retry-After come through.
 def test_errors_carry_the_code_extras_and_retry_after():
     path = f"/api/stores/{STORE}/orders"
@@ -323,7 +367,7 @@ def test_errors_carry_the_code_extras_and_retry_after():
 
 # 13. STOREFRONT_ERROR_STATUS agrees with MULTI_STOP_ERROR_STATUS on shared codes.
 def test_storefront_error_status_agrees_with_multi_stop():
-    assert len(STOREFRONT_ERROR_STATUS) == 39
+    assert len(STOREFRONT_ERROR_STATUS) == 45
     for code, status in STOREFRONT_ERROR_STATUS.items():
         assert 400 <= status < 600, code
         if code in MULTI_STOP_ERROR_STATUS:
@@ -343,6 +387,7 @@ def test_webhook_fixtures_are_storefront_events():
         "inventory.updated",
         "offer.updated",
         "store.updated",
+        "price_offer.updated",
     )
     for kind in STOREFRONT_WEBHOOK_EVENT_TYPES:
         event = json.loads((FIXTURES / f"{kind}.json").read_text())
@@ -373,10 +418,12 @@ def test_async_client_has_the_same_storefront_surface():
             await sf.returns.book(STORE, ORDER, {}, shopper_token=TOKEN, idempotency_key="bad key")
         with pytest.raises(ValueError):
             await sf.shoppers.me(STORE, shopper_token="")
+        await sf.price_offers.accept(STORE, "o1", shopper_token=TOKEN, idempotency_key="k")
         assert stub.lines() == [
             "GET /api/stores?limit=5",
             f"GET /api/stores/{STORE}/branches/{BRANCH}/stock",
             f"GET /api/stores/{STORE}/shoppers/me",
+            f"POST /api/stores/{STORE}/price-offers/o1/accept",
         ]
         assert stub.requests[2].headers["X-Shopper-Token"] == TOKEN
         await client.aclose()

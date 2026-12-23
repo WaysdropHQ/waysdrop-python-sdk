@@ -35,10 +35,14 @@ from waysdrop.storefront_types import (
     StorefrontCreateOrderRequest,
     StorefrontLoginCodeRequest,
     StorefrontLoginCodeSent,
+    StorefrontMakePriceOfferRequest,
     StorefrontOffer,
     StorefrontOrder,
     StorefrontOrderPlaced,
     StorefrontPage,
+    StorefrontPriceOffer,
+    StorefrontPriceOfferBounds,
+    StorefrontPriceOfferDeclineReason,
     StorefrontProduct,
     StorefrontProductSyncRequest,
     StorefrontProductSyncResult,
@@ -259,6 +263,67 @@ def _book_return(
     )
 
 
+def _offer_path(store_id: str, rest: str = "") -> str:
+    return _store_path(store_id, f"/price-offers{rest}")
+
+
+def _offer_bounds(
+    store_id: str, variant_id: Optional[str], product_id: Optional[str], quantity: int, shopper_token: str
+) -> StorefrontCall:
+    params = _query(variantId=variant_id, productId=product_id, quantity=quantity)
+    headers = _headers(_shopper_headers(shopper_token, required=True))
+    return StorefrontCall("GET", _offer_path(store_id, "/bounds"), params=params, headers=headers)
+
+
+def _list_price_offers(
+    store_id: str, shopper_token: str, limit: Optional[int], cursor: Optional[str]
+) -> StorefrontCall:
+    headers = _headers(_shopper_headers(shopper_token, required=True))
+    return StorefrontCall("GET", _offer_path(store_id), params=_query(limit=limit, cursor=cursor), headers=headers)
+
+
+def _get_price_offer(store_id: str, offer_id: str, shopper_token: str) -> StorefrontCall:
+    headers = _headers(_shopper_headers(shopper_token, required=True))
+    return StorefrontCall("GET", _offer_path(store_id, f"/{_seg(offer_id)}"), headers=headers)
+
+
+def _write_offer(
+    path: str, body: Optional[Mapping[str, object]], shopper_token: str, idempotency_key: str
+) -> StorefrontCall:
+    headers = _headers(_shopper_headers(shopper_token, required=True), _key_headers(idempotency_key))
+    return StorefrontCall("POST", path, body=body, headers=headers)
+
+
+def _make_offer(
+    store_id: str, body: StorefrontMakePriceOfferRequest, shopper_token: str, idempotency_key: str
+) -> StorefrontCall:
+    return _write_offer(_offer_path(store_id), cast(Mapping[str, object], body), shopper_token, idempotency_key)
+
+
+def _answer_offer(
+    store_id: str,
+    offer_id: str,
+    action: str,
+    body: Optional[Mapping[str, object]],
+    shopper_token: str,
+    idempotency_key: str,
+) -> StorefrontCall:
+    path = _offer_path(store_id, f"/{_seg(offer_id)}/{action}")
+    return _write_offer(path, body, shopper_token, idempotency_key)
+
+
+def _decline_offer(
+    store_id: str,
+    offer_id: str,
+    reason: Optional[StorefrontPriceOfferDeclineReason],
+    note: Optional[str],
+    shopper_token: str,
+    idempotency_key: str,
+) -> StorefrontCall:
+    body = {k: v for k, v in (("reason", reason), ("note", note)) if v is not None}
+    return _answer_offer(store_id, offer_id, "decline", body, shopper_token, idempotency_key)
+
+
 # ---------------------------------------------------------------- sync groups
 
 
@@ -443,6 +508,86 @@ class StorefrontReturns:
         )
 
 
+class StorefrontPriceOffers:
+    """Prices a shopper offers your store ("offers" elsewhere are promotions).
+
+    Your store answers in Waysdrop, not here. Every call needs `shopper_token`; those that change
+    something also need `idempotency_key` and a phone sign-in.
+    """
+
+    def __init__(self, send: SendSync) -> None:
+        self._send = send
+
+    def bounds(
+        self,
+        store_id: str,
+        *,
+        quantity: int,
+        shopper_token: str,
+        variant_id: Optional[str] = None,
+        product_id: Optional[str] = None,
+    ) -> StorefrontPriceOfferBounds:
+        """`GET .../price-offers/bounds`: what may be offered. Pass `variant_id`, or `product_id` without variants."""
+        return cast(StorefrontPriceOfferBounds, self._send(_offer_bounds(store_id, variant_id, product_id, quantity, shopper_token)))
+
+    def make(
+        self,
+        store_id: str,
+        body: StorefrontMakePriceOfferRequest,
+        *,
+        shopper_token: str,
+        idempotency_key: str,
+    ) -> StorefrontPriceOffer:
+        """`POST .../price-offers`: offer the store a price for one. It can come back already answered."""
+        return cast(StorefrontPriceOffer, self._send(_make_offer(store_id, body, shopper_token, idempotency_key)))
+
+    def list(
+        self,
+        store_id: str,
+        *,
+        shopper_token: str,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> StorefrontPage[StorefrontPriceOffer]:
+        """`GET .../price-offers`: the shopper's offers at this store, newest first."""
+        return cast("StorefrontPage[StorefrontPriceOffer]", self._send(_list_price_offers(store_id, shopper_token, limit, cursor)))
+
+    def get(self, store_id: str, offer_id: str, *, shopper_token: str) -> StorefrontPriceOffer:
+        """`GET .../price-offers/{offerId}`."""
+        return cast(StorefrontPriceOffer, self._send(_get_price_offer(store_id, offer_id, shopper_token)))
+
+    def accept(
+        self, store_id: str, offer_id: str, *, shopper_token: str, idempotency_key: str
+    ) -> StorefrontPriceOffer:
+        """Agree to the store's price."""
+        return cast(StorefrontPriceOffer, self._send(_answer_offer(store_id, offer_id, "accept", None, shopper_token, idempotency_key)))
+
+    def counter(
+        self, store_id: str, offer_id: str, unit_price_minor: str, *, shopper_token: str, idempotency_key: str
+    ) -> StorefrontPriceOffer:
+        """Answer the store with another price, within `counterRange`."""
+        return cast(StorefrontPriceOffer, self._send(_answer_offer(store_id, offer_id, "counter", {"unitPriceMinor": unit_price_minor}, shopper_token, idempotency_key)))
+
+    def decline(
+        self,
+        store_id: str,
+        offer_id: str,
+        *,
+        shopper_token: str,
+        idempotency_key: str,
+        reason: Optional[StorefrontPriceOfferDeclineReason] = None,
+        note: Optional[str] = None,
+    ) -> StorefrontPriceOffer:
+        """End the offer. A `note` (at most 200 characters) needs a `reason`."""
+        return cast(StorefrontPriceOffer, self._send(_decline_offer(store_id, offer_id, reason, note, shopper_token, idempotency_key)))
+
+    def withdraw(
+        self, store_id: str, offer_id: str, *, shopper_token: str, idempotency_key: str
+    ) -> StorefrontPriceOffer:
+        """Take the offer back, or give up an agreed price no order holds."""
+        return cast(StorefrontPriceOffer, self._send(_answer_offer(store_id, offer_id, "withdraw", None, shopper_token, idempotency_key)))
+
+
 class StorefrontApi:
     """`WaysdropClient.storefront`."""
 
@@ -452,6 +597,7 @@ class StorefrontApi:
         self.shoppers = StorefrontShoppers(send)
         self.orders = StorefrontOrders(send)
         self.returns = StorefrontReturns(send)
+        self.price_offers = StorefrontPriceOffers(send)
 
 
 # ---------------------------------------------------------------- async groups (same calls, awaited)
@@ -623,6 +769,74 @@ class AsyncStorefrontReturns:
         )
 
 
+class AsyncStorefrontPriceOffers:
+    """Async `StorefrontPriceOffers`."""
+
+    def __init__(self, send: SendAsync) -> None:
+        self._send = send
+
+    async def bounds(
+        self,
+        store_id: str,
+        *,
+        quantity: int,
+        shopper_token: str,
+        variant_id: Optional[str] = None,
+        product_id: Optional[str] = None,
+    ) -> StorefrontPriceOfferBounds:
+        return cast(StorefrontPriceOfferBounds, await self._send(_offer_bounds(store_id, variant_id, product_id, quantity, shopper_token)))
+
+    async def make(
+        self,
+        store_id: str,
+        body: StorefrontMakePriceOfferRequest,
+        *,
+        shopper_token: str,
+        idempotency_key: str,
+    ) -> StorefrontPriceOffer:
+        return cast(StorefrontPriceOffer, await self._send(_make_offer(store_id, body, shopper_token, idempotency_key)))
+
+    async def list(
+        self,
+        store_id: str,
+        *,
+        shopper_token: str,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> StorefrontPage[StorefrontPriceOffer]:
+        return cast("StorefrontPage[StorefrontPriceOffer]", await self._send(_list_price_offers(store_id, shopper_token, limit, cursor)))
+
+    async def get(self, store_id: str, offer_id: str, *, shopper_token: str) -> StorefrontPriceOffer:
+        return cast(StorefrontPriceOffer, await self._send(_get_price_offer(store_id, offer_id, shopper_token)))
+
+    async def accept(
+        self, store_id: str, offer_id: str, *, shopper_token: str, idempotency_key: str
+    ) -> StorefrontPriceOffer:
+        return cast(StorefrontPriceOffer, await self._send(_answer_offer(store_id, offer_id, "accept", None, shopper_token, idempotency_key)))
+
+    async def counter(
+        self, store_id: str, offer_id: str, unit_price_minor: str, *, shopper_token: str, idempotency_key: str
+    ) -> StorefrontPriceOffer:
+        return cast(StorefrontPriceOffer, await self._send(_answer_offer(store_id, offer_id, "counter", {"unitPriceMinor": unit_price_minor}, shopper_token, idempotency_key)))
+
+    async def decline(
+        self,
+        store_id: str,
+        offer_id: str,
+        *,
+        shopper_token: str,
+        idempotency_key: str,
+        reason: Optional[StorefrontPriceOfferDeclineReason] = None,
+        note: Optional[str] = None,
+    ) -> StorefrontPriceOffer:
+        return cast(StorefrontPriceOffer, await self._send(_decline_offer(store_id, offer_id, reason, note, shopper_token, idempotency_key)))
+
+    async def withdraw(
+        self, store_id: str, offer_id: str, *, shopper_token: str, idempotency_key: str
+    ) -> StorefrontPriceOffer:
+        return cast(StorefrontPriceOffer, await self._send(_answer_offer(store_id, offer_id, "withdraw", None, shopper_token, idempotency_key)))
+
+
 class AsyncStorefrontApi:
     """`AsyncWaysdropClient.storefront`."""
 
@@ -632,6 +846,7 @@ class AsyncStorefrontApi:
         self.shoppers = AsyncStorefrontShoppers(send)
         self.orders = AsyncStorefrontOrders(send)
         self.returns = AsyncStorefrontReturns(send)
+        self.price_offers = AsyncStorefrontPriceOffers(send)
 
 
 # ---------------------------------------------------------------- webhooks (v2)
@@ -642,6 +857,7 @@ STOREFRONT_WEBHOOK_EVENT_TYPES: tuple[StorefrontWebhookEventType, ...] = (
     "inventory.updated",
     "offer.updated",
     "store.updated",
+    "price_offer.updated",
 )
 
 _STOREFRONT_EVENT_TYPE_SET: frozenset[str] = frozenset(STOREFRONT_WEBHOOK_EVENT_TYPES)
