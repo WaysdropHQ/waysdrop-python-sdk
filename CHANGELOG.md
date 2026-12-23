@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0 (API 3.1.0) - 2026-12-23
+
+- **Safe retries on `create_delivery_request`.** The optional `idempotency_key=` sends `Idempotency-Key` on `POST /api/request`. Use one per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again. Never reuse a key for another delivery. The key is `^[A-Za-z0-9_.:-]{1,255}$`, checked before any request, as on the other calls. Calls without a key are unchanged, and every one of them creates a delivery. A malformed key raises `ValueError` (`TypeError` when it is not a string).
+
 ## 2.3.0 (API 3.1.0) - 2026-12-21
 
 - **Webhooks v2 verification:** `verify_webhook_v2(raw_body, header, secret_or_secrets, *, tolerance_seconds=300, now=None)` and `construct_webhook_event_v2(...)` (verify, then parse into `WebhookEventV2`) check the `Waysdrop-Signature` header (`t=<unix seconds>,v1=<hex>[,v1=<hex>]`) against the raw body with `hmac.compare_digest`. Several secrets are accepted for a rotation. A failure raises `WebhookSignatureError` with `.reason` (`MISSING_HEADER`, `NO_SECRETS`, `MALFORMED_HEADER`, `TIMESTAMP_OUT_OF_TOLERANCE`, `SIGNATURE_MISMATCH`, `INVALID_JSON`); bad options raise `ValueError`. Same algorithm and vectors as the Node SDK. `verify_signature` (the v1 API-key webhooks) is unchanged.

@@ -370,6 +370,36 @@ def test_create_refuses_a_bad_idempotency_key_before_any_request(bad):
     assert stub.requests == []
 
 
+# ---------------------------------------------------------------- POST /api/request
+
+REQUEST_BODY = {"origin": "Ikeja, Lagos", "destination": "Lekki, Lagos", "packagesId": ["pkg-1"]}
+
+
+def test_create_delivery_request_sends_its_optional_key():
+    stub = Stub(201, ok({"id": "p2p-1", "deliveryId": "d-1"}))
+    out = stub.client().create_delivery_request(REQUEST_BODY, currency="NGN", idempotency_key="order-48291")
+    request = stub.requests[0]
+    assert str(request.url) == f"{BASE}/api/request?currency=NGN"
+    assert request.headers["Idempotency-Key"] == "order-48291"
+    assert body_of(request) == {**REQUEST_BODY, "currency": "NGN"}
+    assert out["deliveryId"] == "d-1"
+
+
+def test_create_delivery_request_without_a_key_sends_none():
+    stub = Stub(201, ok({"id": "p2p-1"}))
+    stub.client().create_delivery_request(REQUEST_BODY)
+    assert "Idempotency-Key" not in stub.requests[0].headers
+    assert body_of(stub.requests[0]) == REQUEST_BODY
+
+
+@pytest.mark.parametrize("bad", ["", "has space", "x" * 256, "emoji-✓", "key\n", 7])
+def test_create_delivery_request_refuses_a_bad_key_before_any_request(bad):
+    stub = Stub(201, ok({}))
+    with pytest.raises((ValueError, TypeError)):
+        stub.client().create_delivery_request(REQUEST_BODY, idempotency_key=bad)
+    assert stub.requests == []
+
+
 # ---------------------------------------------------------------- errors
 
 

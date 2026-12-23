@@ -127,7 +127,7 @@ pricing = client.get_pricing(
 
 | Method                                                        | HTTP                           | Returns                  |
 | ------------------------------------------------------------- | ------------------------------ | ------------------------ |
-| `create_delivery_request(body, currency=)`                    | `POST /api/request`            | `CreateDeliveryResponse` |
+| `create_delivery_request(body, currency=, idempotency_key=)` | `POST /api/request`            | `CreateDeliveryResponse` |
 | `cancel_delivery_request(delivery_id)`                        | `POST /api/request/:id/cancel` | `CancelDeliveryResponse` |
 | `list_deliveries(status=, search=, page=, limit=, currency=)` | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `get_delivery(delivery_id, currency=)`                        | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
@@ -145,6 +145,7 @@ created = client.create_delivery_request(
         "destinationContactEmail": "jane@example.com",
     },
     currency="NGN",
+    idempotency_key=order.waysdrop_key,  # optional: one per delivery, the same on every retry
 )
 ```
 
