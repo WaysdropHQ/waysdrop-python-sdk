@@ -243,6 +243,11 @@ except RecipientPhoneRequiredError as err:
 | `orders.quote(store_id, body, *, shopper_token=None)`                      | `POST .../quote`                        | `StorefrontBagQuote`                     |
 | `orders.create(store_id, body, *, shopper_token, idempotency_key)`         | `POST .../orders`                       | `StorefrontOrderPlaced`                  |
 | `orders.get(store_id, order_id, *, shopper_token=None)`                    | `GET .../orders/{orderId}`              | `StorefrontOrder`                        |
+| `price_offers.bounds(store_id, *, variant_id?, product_id?, quantity, shopper_token)` | `GET .../price-offers/bounds` | `StorefrontPriceOfferBounds` |
+| `price_offers.make(store_id, body, *, shopper_token, idempotency_key)`    | `POST .../price-offers`                 | `StorefrontPriceOffer`                   |
+| `price_offers.list(store_id, *, shopper_token, limit?, cursor?)`          | `GET .../price-offers`                  | `StorefrontPage[StorefrontPriceOffer]`   |
+| `price_offers.get(store_id, offer_id, *, shopper_token)`                  | `GET .../price-offers/{offerId}`        | `StorefrontPriceOffer`                   |
+| `price_offers.accept` / `counter` / `decline` / `withdraw`                | `POST .../price-offers/{offerId}/...`   | `StorefrontPriceOffer`                   |
 | `returns.get(store_id, order_id, *, shopper_token)`                        | `GET .../orders/{orderId}/return`       | `StorefrontReturn`                       |
 | `returns.quote(store_id, order_id, body, *, shopper_token)`                | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote`                 |
 | `returns.book(store_id, order_id, body, *, shopper_token, idempotency_key)` | `POST .../orders/{orderId}/return`     | `StorefrontReturn`                       |
@@ -299,7 +304,7 @@ except Exception as err:
 - **One thing per request shape** (for a type checker; the SDK sends what you give it): a stock row names one of `sku`, `variantId` and `productId` (the server answers `ONE_IDENTIFIER` otherwise); a bag item is a `variantId` (with an optional `productId`) or a `productId` alone; a delivery is `StorefrontDeliveryNow` (no date or slot), `StorefrontDeliveryScheduled` (`date` and `slot`) or `StorefrontPickup` (`branchId` and `notes` only); a sign-in contact is exactly one of `phone` and `email`.
 - **Row results are not errors:** `stock.set` and `catalogue.sync_products` answer 200 even when rows fail; read each row's `status` and `error`.
 - **Errors:** `STOREFRONT_ERROR_STATUS` maps each `details.code` to its HTTP status; `err.retry_after_seconds` is the `Retry-After` of a 429.
-- **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`). After you verify the signature of the raw body, `is_storefront_webhook_event(event, "inventory.updated")` narrows a parsed event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `data["object"]["reload"]` again.
+- **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`, `price_offer.updated`). After you verify the signature of the raw body, `is_storefront_webhook_event(event, "inventory.updated")` narrows a parsed event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `data["object"]["reload"]` again.
 
 ### Wallet & payments
 

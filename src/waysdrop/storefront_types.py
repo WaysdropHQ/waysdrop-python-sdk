@@ -175,6 +175,7 @@ class StorefrontProduct(TypedDict):
     options: list[StorefrontProductOption]
     variants: list[StorefrontVariant]
     needsChoices: bool
+    takesPriceOffers: bool  # a signed-in shopper can offer a lower price now (price_offers.make)
     weightGrams: int
     updatedAt: str
 
@@ -427,6 +428,9 @@ class StorefrontBagItemOption(TypedDict):
 class _BagItemBase(TypedDict):
     quantity: int
     options: NotRequired[list[StorefrontBagItemOption]]
+    # Buy at the price agreed on this offer (`canOrder`). Needs the shopper token and the offer's own
+    # variant, options and quantity. Never falls back to the full price.
+    priceOfferId: NotRequired[str]
 
 
 class StorefrontBagItemVariant(_BagItemBase):
@@ -492,8 +496,17 @@ StorefrontLineIssueCode = Union[
         "DELIVERY_BLOCKED",
         "PICKUP_UNAVAILABLE",
         "INVALID_OPTIONS",
+        "PRICE_OFFER_UNAVAILABLE",
     ],
     str,
+]
+
+# The store's price, a promotion (deal, offer or gift), or an agreed price offer.
+StorefrontPriceSource = Union[Literal["LIST", "OFFER", "PRICE_OFFER"], str]
+
+# Why a price offer cannot be used on a line.
+StorefrontPriceOfferMissReason = Union[
+    Literal["EXPIRED", "QUANTITY_CHANGED", "PRODUCT_CHANGED", "CURRENCY", "IN_USE"], str
 ]
 
 
@@ -501,6 +514,7 @@ class StorefrontBagLineIssue(TypedDict):
     code: StorefrontLineIssueCode
     message: str
     available: Optional[int]
+    reason: NotRequired[StorefrontPriceOfferMissReason]  # on PRICE_OFFER_UNAVAILABLE
 
 
 class StorefrontBagLine(TypedDict):
@@ -513,6 +527,8 @@ class StorefrontBagLine(TypedDict):
     gross: MoneyWire
     discount: MoneyWire
     net: MoneyWire
+    priceSource: StorefrontPriceSource
+    priceOfferId: Optional[str]  # set only when priceSource is PRICE_OFFER
     giftOfferId: Optional[str]
     issue: Optional[StorefrontBagLineIssue]
 
@@ -784,6 +800,8 @@ class StorefrontOrderItem(TypedDict):
     name: str
     quantity: int
     gift: bool
+    priceSource: StorefrontPriceSource
+    priceOfferId: Optional[str]
     total: Optional[MoneyWire]
 
 
@@ -930,10 +948,141 @@ class StorefrontReturnBookRequest(TypedDict):
     reason: StorefrontReturnReason
 
 
+# ---------------------------------------------------------------- price offers
+
+# Open: the first three. Treat an unknown value as ended.
+StorefrontPriceOfferStatus = Union[
+    Literal[
+        "AWAITING_STORE",
+        "AWAITING_CUSTOMER",
+        "ACCEPTED",
+        "USED",
+        "LAPSED",
+        "DECLINED",
+        "WITHDRAWN",
+        "EXPIRED",
+        "CANCELLED",
+    ],
+    str,
+]
+
+StorefrontPriceOfferAction = Union[Literal["ACCEPT", "COUNTER", "DECLINE", "WITHDRAW"], str]
+
+
+class StorefrontPriceOfferWindows(TypedDict):
+    """How long each side has to answer, and how long an agreed price is held."""
+
+    storeReplyHours: int
+    customerReplyHours: int
+    holdHours: int
+
+
+class StorefrontPriceOfferTries(TypedDict):
+    left: int
+    max: int
+
+
+# `from` is a Python keyword, so it needs the functional form.
+_TriesFrom = TypedDict("_TriesFrom", {"from": Optional[str]})
+
+
+class StorefrontPriceOfferTriesLeft(StorefrontPriceOfferTries, _TriesFrom):
+    """Offers left today on a product; `from` is when the next opens, with none left."""
+
+
+class StorefrontPriceOfferBounds(TypedDict):
+    productId: str
+    variantId: Optional[str]
+    quantity: int
+    listUnitPrice: MoneyWire
+    minUnitPrice: MoneyWire  # Waysdrop's rule for every store, never the store's own lowest price
+    maxUnitPrice: MoneyWire
+    step: MoneyWire
+    triesLeft: StorefrontPriceOfferTriesLeft
+    windows: StorefrontPriceOfferWindows
+
+
+class _MakePriceOfferBase(TypedDict):
+    quantity: int
+    unitPriceMinor: str  # the price for ONE, in minor units of the listed price's currency
+    options: NotRequired[list[StorefrontBagItemOption]]
+
+
+class StorefrontMakePriceOfferVariant(_MakePriceOfferBase):
+    variantId: str
+    productId: NotRequired[str]
+
+
+class StorefrontMakePriceOfferProduct(_MakePriceOfferBase):
+    productId: str  # a product without variants
+
+
+StorefrontMakePriceOfferRequest = Union[StorefrontMakePriceOfferVariant, StorefrontMakePriceOfferProduct]
+
+StorefrontPriceOfferDeclineReason = Literal["PRICE_TOO_HIGH", "OTHER"]
+
+
+class StorefrontPriceOfferRange(TypedDict):
+    min: MoneyWire
+    max: MoneyWire
+
+
+class _TryAgainBase(TypedDict):
+    allowed: bool
+    reason: Optional[str]
+    left: int
+
+
+class StorefrontPriceOfferTryAgain(_TryAgainBase, _TriesFrom):
+    """Whether the shopper can make another offer on the item, and `from` when."""
+
+
+class StorefrontPriceOfferStep(TypedDict):
+    by: Union[Literal["SHOPPER", "STORE", "SYSTEM"], str]
+    action: str
+    unitPrice: Optional[MoneyWire]
+    at: str
+
+
+class StorefrontPriceOffer(TypedDict):
+    """A price negotiated for one item: for exactly this variant, options and quantity."""
+
+    id: str
+    status: StorefrontPriceOfferStatus
+    branchId: str  # the store or branch that sells the item
+    productId: str
+    variantId: Optional[str]
+    name: str
+    image: Optional[str]
+    variantNames: list[str]
+    options: list[StorefrontBagItemOption]
+    quantity: int
+    listUnitPrice: MoneyWire
+    shopperLastPrice: Optional[MoneyWire]
+    storeLastPrice: Optional[MoneyWire]
+    agreedUnitPrice: Optional[MoneyWire]
+    replyBy: Optional[str]  # whoever's turn it is answers before this
+    holdUntil: Optional[str]  # the agreed price can be bought until this
+    windows: StorefrontPriceOfferWindows
+    declineReason: Optional[str]
+    counterRange: Optional[StorefrontPriceOfferRange]
+    actions: list[StorefrontPriceOfferAction]
+    canOrder: bool  # send priceOfferId with the item to buy at the agreed price
+    orderId: Optional[str]  # the unpaid order holding the price; cancelled, the price is free again
+    tryAgain: Optional[StorefrontPriceOfferTryAgain]
+    history: list[StorefrontPriceOfferStep]
+    createdAt: str
+
+
 # ---------------------------------------------------------------- webhooks (v2)
 
 StorefrontWebhookEventType = Literal[
-    "product.updated", "product.deleted", "inventory.updated", "offer.updated", "store.updated"
+    "product.updated",
+    "product.deleted",
+    "inventory.updated",
+    "offer.updated",
+    "store.updated",
+    "price_offer.updated",
 ]
 
 
@@ -993,6 +1142,25 @@ class StorefrontStoreEventObject(TypedDict):
     updatedAt: str
 
 
+class StorefrontPriceOfferEventObject(TypedDict):
+    """A price offer after one change. It never says who the shopper is."""
+
+    object: Literal["price_offer"]
+    id: str
+    storeId: str
+    productId: str
+    variantId: Optional[str]
+    quantity: int
+    status: StorefrontPriceOfferStatus
+    turn: Optional[Literal["SHOPPER", "STORE"]]  # who answers next
+    listUnitPrice: MoneyWire
+    lastUnitPrice: MoneyWire  # the last price for one that either side named
+    agreedUnitPrice: Optional[MoneyWire]
+    replyBy: Optional[str]
+    holdUntil: Optional[str]
+    updatedAt: str
+
+
 class _EventEnvelopeAccount(TypedDict):
     id: str
 
@@ -1026,6 +1194,10 @@ class _StoreData(TypedDict):
     object: StorefrontStoreEventObject
 
 
+class _PriceOfferData(TypedDict):
+    object: StorefrontPriceOfferEventObject
+
+
 class StorefrontProductUpdatedEvent(_EventBase):
     type: Literal["product.updated"]
     data: _ProductUpdatedData
@@ -1051,6 +1223,11 @@ class StorefrontStoreUpdatedEvent(_EventBase):
     data: _StoreData
 
 
+class StorefrontPriceOfferUpdatedEvent(_EventBase):
+    type: Literal["price_offer.updated"]
+    data: _PriceOfferData
+
+
 # The v2 envelope, keyed by `type`.
 StorefrontWebhookEvent = Union[
     StorefrontProductUpdatedEvent,
@@ -1058,4 +1235,5 @@ StorefrontWebhookEvent = Union[
     StorefrontInventoryUpdatedEvent,
     StorefrontOfferUpdatedEvent,
     StorefrontStoreUpdatedEvent,
+    StorefrontPriceOfferUpdatedEvent,
 ]
