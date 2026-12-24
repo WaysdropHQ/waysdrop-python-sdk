@@ -1,8 +1,10 @@
 # waysdrop (Python SDK)
 
-Official Waysdrop SDK for Python 3.10+.
+Official Waysdrop SDK for Python 3.9+.
 
 Partner API (`/api/*`), webhook helpers, and **OAuth** (Sign in with Waysdrop). OAuth lives in `waysdrop.oauth` and is independent of the Partner API client.
+
+Running a courier company on Waysdrop? See the [Courier API](#courier-api-run-a-courier-company): its own import (`waysdrop.courier`), client and `wsc_` key.
 
 ## Install
 
@@ -62,6 +64,8 @@ except WaysdropError as err:
     else:
         print(err.status_code, err.code, err.field, err.reason, err)
 ```
+
+No client follows a redirect, because your key would go along: a 3xx answer is an error, and so is an answer that is not JSON (a proxy's HTML page). Its `status_code` says which.
 
 `err.code` is `details.code` (`MULTI_STOP_ERROR_STATUS` lists the multi-stop codes with their status), `err.field` and `err.reason` are `details.field` and `details.reason`, and `err.retry_after_seconds` comes from `Retry-After`. New codes can appear: fall back on `err.status_code`.
 
@@ -375,6 +379,231 @@ except WebhookSignatureError as err:
 - The timestamp must be within `tolerance_seconds` (default 300, both past and future). `now` returns unix **seconds**, for tests. A bad option raises `ValueError`, never passes.
 - The error message never contains the body, the header, a signature or a secret. Do not log them either.
 - `is_webhook_signature_error(err, reason=None)` checks the type and optionally the reason. The legacy `verify_signature` is unchanged.
+
+---
+
+## Courier API (run a courier company)
+
+For companies whose riders deliver on Waysdrop: get job requests, accept them, choose the rider, finish each stop. It has its own import, its own client and its own key. Nothing here uses the Partner API client.
+
+```python
+import os
+
+from waysdrop.courier import CourierClient
+
+courier = CourierClient(os.environ.get("WAYSDROP_COURIER_KEY"))
+
+account = courier.get_courier_account()
+print(account["company"]["name"], account["livemode"])
+```
+
+The company's owner makes the key on the courier website, under **API**. **The key decides everything:** `wsc_test_…` works with practice jobs, `wsc_live_…` with real ones. Going live means changing the key, nothing else. Keep it on your server, and never put it in an app or a web page.
+
+| Argument      | Default                    | Meaning                                                                             |
+| ------------- | -------------------------- | ----------------------------------------------------------------------------------- |
+| `api_key`     | required                   | Your courier key                                                                    |
+| `timeout`     | `30.0`                     | How long one try may take, in seconds                                               |
+| `max_retries` | `2`                        | How often a call is sent again, when that is [safe](#retries-and-idempotency)        |
+| `base_url`    | `https://api.waysdrop.com` | Another address, for example your own test server                                   |
+| `client`      | a new `httpx.Client`       | Your own, for example for a proxy. You close it yourself                            |
+
+The client keeps connections open: make one and reuse it, and close it with `courier.close()` or use it in a `with` block.
+
+### One rule for every method
+
+A method has the name of the API's operation in snake case, and takes: **the ids in the path, then the body, then keywords** for filters and options. So when a guide or an error says "use `getPickupCode`", the method is `get_pickup_code`. It returns the answer's `data`.
+
+Bodies and answers are plain dicts with the API's own field names (`riderId`, `nextStopId`). Each one has a `TypedDict` in `waysdrop.courier`, so your editor offers the fields and says what they mean. Filters keep the API's names too: `list_jobs(riderId=rider_id)`.
+
+| Work     | Methods                                                                                                                              |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Your key | `get_courier_account`                                                                                                                |
+| Jobs     | `list_job_requests`, `accept_job`, `decline_job`, `assign_job`, `list_jobs`, `get_job`                                               |
+| Stops    | `start_stop`, `arrive_at_stop`, `get_pickup_code`, `upload_proof`, `complete_stop`, `fail_stop`                                      |
+| Riders   | `list_riders`, `invite_rider`, `get_rider`, `update_rider`, `remove_rider`, `send_rider_locations`                                   |
+| Vehicles | `list_vehicle_types`, `upload_vehicle_photo`, `add_vehicle`, `list_vehicles`, `get_vehicle`, `update_vehicle`, `remove_vehicle`      |
+| Practice | `create_practice_job`, `play_practice_event`, `list_practice_events`                                                                 |
+
+Options, on every call: `timeout` (seconds), `stop` (a `threading.Event`; [see below](#stopping-a-call)) and `correlation_id` (your own id for the call). Writes also take `idempotency_key`.
+
+Money is a whole number of minor units as text, with its currency: `{"amountMinor": "150000", "currency": "NGN"}` is 1,500.00 naira. Times are UTC, ISO 8601.
+
+### Run a practice job
+
+With a test key you can do the whole flow alone. Nobody is rung and no money moves.
+
+```python
+job_id = courier.create_practice_job({"scenario": "simple"})["jobId"]
+
+# The request, with the riders who can take it.
+request = courier.get_job(job_id)
+assert request["object"] == "job_request"
+rider_id = request["offers"][0]["riderId"]
+
+courier.accept_job(job_id, {"riderId": rider_id})
+
+# Now it is a job, with addresses, and `nextStopId` to work on.
+job = courier.get_job(job_id)
+if job["object"] == "job" and job["nextStopId"]:
+    courier.arrive_at_stop(job["nextStopId"], {"riderId": rider_id, "location": job["practice"]["standHere"]})
+```
+
+[`examples/courier/practice_job.py`](examples/courier/practice_job.py) goes on to the end: the pickup code, every drop-off, and the events your system would get.
+
+### Lists
+
+A list can be read in two ways. Nothing is sent until you do one of them.
+
+```python
+# Every item. The next page is fetched when you get there.
+for job in courier.list_jobs(state="PAST"):
+    print(job["id"], job["status"])
+
+# One page.
+page = courier.list_jobs(limit=50).page()
+next_cursor = page["page"]["nextCursor"]  # None on the last page
+```
+
+### Photos
+
+`file` can be `bytes`, a binary file (opened with `"rb"`) or a `pathlib.Path`. JPG, PNG, WebP or AVIF, up to 9 MB.
+
+```python
+from pathlib import Path
+
+proof = courier.upload_proof(
+    {"riderId": rider_id, "stopId": stop_id, "kind": "PHOTO", "file": Path("handover.jpg")}
+)
+courier.complete_stop(
+    stop_id, {"riderId": rider_id, "location": location, "code": code, "proofIds": [proof["id"]]}
+)
+```
+
+A plain text is refused on purpose: a path that comes from someone else could read any file on your server.
+
+### Retries and idempotency
+
+Every write is sent with an `Idempotency-Key`, so Waysdrop never does it twice. The client makes one for each call and uses the same one when it tries again.
+
+| What happened                                                  | Sent again?                                                                           |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| No connection, or no answer in time                            | Yes                                                                                   |
+| `429`, or `503` `SERVICE_BUSY`                                 | Yes, after `Retry-After`. If that is over a minute, you get the error at once          |
+| `500` `INTERNAL_ERROR`, or a proxy's `500`, `502`, `503`, `504` | Yes                                                                                   |
+| `409` `IDEMPOTENCY_REQUEST_IN_PROGRESS` (our own first try)     | Yes                                                                                   |
+| Anything else                                                  | No. That includes `CODE_UNAVAILABLE`: the receiver has a new code, so ask for it       |
+
+The wait is `Retry-After` (or half a second), doubled each time, at most a minute, plus a random part of a second.
+
+To be able to repeat an action after your program restarts, make the key yourself and save it first:
+
+```python
+import uuid
+
+idempotency_key = str(uuid.uuid4())  # save it with the action, then:
+courier.accept_job(job_id, {"riderId": rider_id}, idempotency_key=idempotency_key)
+```
+
+A failed write has the key it used in `err.idempotency_key`. After `REQUEST_TIMED_OUT`, `CONNECTION_FAILED`, `INTERNAL_ERROR` or `IDEMPOTENCY_REQUEST_IN_PROGRESS`, send the same call with that key.
+
+`send_rider_locations` has no key: sending a position twice does no harm. Send `capturedAt`, so a late one is not taken for a new one.
+
+### When a call fails
+
+Every failure is a `CourierError`. Branch on `code`, never on `message`:
+
+```python
+from waysdrop.courier import CourierError
+
+try:
+    courier.complete_stop(stop_id, {"riderId": rider_id, "location": location, "code": code})
+except CourierError as err:
+    if err.code == "CODE_INVALID":
+        print("Ask again. Tries left:", err.details.get("attemptsLeft"))
+    else:
+        print(err.code, err.next_step, err.correlation_id)
+```
+
+| Field                 | Meaning                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| `code`                | The stable name. `COURIER_ERRORS` lists them all, with what each means and what to do  |
+| `message`             | What went wrong, for people                                                           |
+| `next_step`           | What to do now                                                                        |
+| `status_code`         | The HTTP status. `None` when there was no answer                                      |
+| `details`             | More for your code, such as `errors` (each wrong field), `attemptsLeft` or `reason`    |
+| `correlation_id`      | The id of this call. Log it, and send it to support                                   |
+| `retry_after_seconds` | How long to wait, when Waysdrop said so                                               |
+| `idempotency_key`     | The key of this write, to send the same action again                                  |
+| `operation`           | The API's name of the method you called, such as `acceptJob`                          |
+
+Three codes come from the SDK itself: `CONNECTION_FAILED`, `REQUEST_TIMED_OUT` and `UNEXPECTED_RESPONSE` (something else answered, such as a proxy). A mistake in the call, such as an empty id, is a `ValueError` or `TypeError`, and nothing is sent. An error never contains your key.
+
+**New values can appear.** A newer API can send a state, code or event this version does not know. You get it as it is, so always have an `else`.
+
+### Stopping a call
+
+Give a call a `threading.Event`, and set it from another thread (a shutdown handler, for example). The call raises `CourierCallStopped`, also while it waits between tries. A request already on its way may still have happened: repeat it with the `idempotency_key` on the exception.
+
+```python
+import threading
+
+from waysdrop.courier import CourierCallStopped
+
+stop = threading.Event()  # call stop.set() elsewhere
+try:
+    courier.accept_job(job_id, {"riderId": rider_id}, stop=stop)
+except CourierCallStopped as stopped:
+    print("Stopped. Repeat with", stopped.idempotency_key)
+```
+
+### asyncio
+
+`AsyncCourierClient` has the same methods, awaited. There is no `stop`: cancel the task, as with any coroutine. A write you may cancel needs your own `idempotency_key`.
+
+```python
+import os
+
+from waysdrop.courier import AsyncCourierClient
+
+async with AsyncCourierClient(os.environ.get("WAYSDROP_COURIER_KEY")) as courier:
+    account = await courier.get_courier_account()
+    async for request in courier.list_job_requests():
+        print(request["id"])
+    page = await courier.list_jobs().page()
+```
+
+### Courier webhooks
+
+```python
+import os
+
+from flask import Flask, request
+
+from waysdrop.courier import WebhookSignatureError, construct_courier_event
+
+app = Flask(__name__)
+
+
+@app.post("/webhooks/waysdrop")
+def waysdrop_webhook():
+    try:
+        event = construct_courier_event(
+            request.get_data(),  # the raw bytes, not request.json
+            request.headers.get("Waysdrop-Signature"),
+            [
+                os.environ.get("WAYSDROP_WEBHOOK_SECRET"),
+                os.environ.get("WAYSDROP_WEBHOOK_SECRET_PREVIOUS"),  # only while you replace the secret
+            ],
+        )
+    except WebhookSignatureError:
+        return "", 400
+    save_once(event["id"], event)  # your own queue or database; the same event can come twice
+    return "", 200  # within 10 seconds, then do the work
+```
+
+`event` is one of nine types (`COURIER_EVENT_TYPES`). Branch on `event["type"]`, and `event["data"]["object"]` has that event's fields. Events carry ids and states, never customer details: read the job with `get_job` and work with that. Always pass the raw bytes, not parsed JSON. A message more than 5 minutes old is refused.
+
+The test button on the courier website sends an event with the type `ping`. It is not one of the nine: answer 2xx and do nothing else, as for any type you don't know. Its `livemode` follows the address, so one sent to a live address has `livemode: True`.
 
 ---
 

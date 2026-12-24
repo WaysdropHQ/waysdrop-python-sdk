@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from urllib.parse import quote
 
-from typing import Mapping, Optional, cast
+from typing import Any, Mapping, Optional, cast
 
 import httpx
 
@@ -33,7 +33,9 @@ from waysdrop.types import (
     MultiStopDeliveryResult,
     CreateMultiStopDelivery,
 )
-from waysdrop.errors import infer_base_url, validate_api_key, waysdrop_error_from
+from waysdrop._answer import read_answer, time_limit
+from waysdrop._secret import Secret
+from waysdrop.errors import WaysdropError, infer_base_url, retry_after_header, validate_api_key, waysdrop_error_from
 from waysdrop.storefront import AsyncStorefrontApi, StorefrontApi, StorefrontCall
 
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,255}")
@@ -60,7 +62,8 @@ class WaysdropClient:
         client: httpx.Client | None = None,
     ) -> None:
         validate_api_key(api_key)
-        self._api_key = api_key
+        # Wrapped, so printing or dumping the client never shows the key.
+        self._api_key = Secret(api_key)
         self._base_url = (base_url or infer_base_url(api_key)).rstrip("/")
         self._timeout = timeout
         self._display_currency = display_currency
@@ -253,7 +256,7 @@ class WaysdropClient:
         display_currency: bool = True,
     ) -> object:
         # Caller headers first, so they can never override auth.
-        headers = {**(headers or {}), "api-key": self._api_key, "Accept": "application/json"}
+        headers = {**(headers or {}), "api-key": self._api_key.reveal(), "Accept": "application/json"}
         if self._correlation_id:
             headers["X-Correlation-Id"] = self._correlation_id
 
@@ -265,26 +268,37 @@ class WaysdropClient:
             method,
             f"{self._base_url}{path}",
             headers=headers,
-            params=query or None,
+            params=cast(Any, query) or None,
             json=json,
+            # Followed, a redirect would carry the key to another address.
+            follow_redirects=False,
+            timeout=cast(Any, time_limit(self._client, self._timeout)),
+        )
+        return _data_of(response)
+
+
+def _data_of(response: httpx.Response) -> object:
+    """The `data` of an answer, or the `WaysdropError` it stands for. Sync and async alike."""
+    status = response.status_code
+    if status == 204:
+        return None
+
+    fault, data = read_answer(status, response.content)
+    retry_after = response.headers.get("Retry-After")
+    if fault is not None:
+        raise WaysdropError(fault, status_code=status, retry_after_seconds=retry_after_header(retry_after))
+
+    if not response.is_success:
+        raise waysdrop_error_from(
+            data,
+            status_code=status,
+            reason_phrase=response.reason_phrase,
+            retry_after=retry_after,
         )
 
-        if response.status_code == 204:
-            return None
-
-        data = response.json() if response.content else {}
-
-        if not response.is_success:
-            raise waysdrop_error_from(
-                data,
-                status_code=response.status_code,
-                reason_phrase=response.reason_phrase,
-                retry_after=response.headers.get("Retry-After"),
-            )
-
-        if isinstance(data, dict) and data.get("success") is True and "data" in data:
-            return data["data"]
-        return data
+    if isinstance(data, dict) and data.get("success") is True and "data" in data:
+        return data["data"]
+    return data
 
 
 class AsyncWaysdropClient:
@@ -299,7 +313,8 @@ class AsyncWaysdropClient:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         validate_api_key(api_key)
-        self._api_key = api_key
+        # Wrapped, so printing or dumping the client never shows the key.
+        self._api_key = Secret(api_key)
         self._base_url = (base_url or infer_base_url(api_key)).rstrip("/")
         self._timeout = timeout
         self._display_currency = display_currency
@@ -361,7 +376,7 @@ class AsyncWaysdropClient:
         headers: Mapping[str, str] | None = None,
     ) -> object:
         # Caller headers first, so they can never override auth.
-        headers = {**(headers or {}), "api-key": self._api_key, "Accept": "application/json"}
+        headers = {**(headers or {}), "api-key": self._api_key.reveal(), "Accept": "application/json"}
         if self._correlation_id:
             headers["X-Correlation-Id"] = self._correlation_id
 
@@ -369,22 +384,9 @@ class AsyncWaysdropClient:
             method,
             f"{self._base_url}{path}",
             headers=headers,
-            params=params,
+            params=cast(Any, params),
             json=json,
+            follow_redirects=False,
+            timeout=cast(Any, time_limit(self._client, self._timeout)),
         )
-
-        if response.status_code == 204:
-            return None
-
-        data = response.json() if response.content else {}
-        if not response.is_success:
-            raise waysdrop_error_from(
-                data,
-                status_code=response.status_code,
-                reason_phrase=response.reason_phrase,
-                retry_after=response.headers.get("Retry-After"),
-            )
-
-        if isinstance(data, dict) and data.get("success") is True and "data" in data:
-            return data["data"]
-        return data
+        return _data_of(response)

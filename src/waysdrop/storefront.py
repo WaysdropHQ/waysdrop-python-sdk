@@ -17,7 +17,7 @@ Transport rules, for every call here:
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Awaitable, Callable, Mapping, Optional, Sequence, Union, cast
 from urllib.parse import quote
@@ -27,6 +27,7 @@ if sys.version_info >= (3, 10):
 else:
     from typing_extensions import TypeGuard
 
+from waysdrop._secret import check_header_token
 from waysdrop.storefront_types import (
     StorefrontAttribute,
     StorefrontBagQuote,
@@ -73,7 +74,8 @@ class StorefrontCall:
     path: str
     params: Optional[Mapping[str, Union[str, list[str]]]] = None
     body: Optional[Mapping[str, object]] = None
-    headers: Optional[Mapping[str, str]] = None
+    # Not in the repr: it can hold the shopper's token.
+    headers: Optional[Mapping[str, str]] = field(default=None, repr=False)
 
 
 SendSync = Callable[[StorefrontCall], object]
@@ -116,7 +118,7 @@ def _shopper_headers(shopper_token: Optional[str], *, required: bool) -> dict[st
         raise TypeError("shopperToken is required: sign the shopper in first")
     if not shopper_token:
         raise ValueError("shopperToken is required: sign the shopper in first")
-    return {SHOPPER_TOKEN_HEADER: shopper_token}
+    return {SHOPPER_TOKEN_HEADER: check_header_token(shopper_token, "shopperToken")}
 
 
 def _key_headers(idempotency_key: str) -> dict[str, str]:

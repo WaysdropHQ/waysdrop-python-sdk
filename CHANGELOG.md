@@ -2,6 +2,21 @@
 
 ## 2.5.0 (API 3.1.0) - unreleased
 
+- **Courier API** as `CourierClient` and `AsyncCourierClient` in `waysdrop.courier`, for courier companies with their own `wsc_` key. All 29 operations, each with the operation's own name in snake case; practice jobs with a test key.
+    - Every write gets an `Idempotency-Key`, the same one on each retry. Sent again, after `Retry-After`: lost connections, timeouts, `429`, `503` `SERVICE_BUSY`, `INTERNAL_ERROR`, `IDEMPOTENCY_REQUEST_IN_PROGRESS`, and a proxy's `500`, `502`, `503` or `504`.
+    - `CourierError` with `code`, `next_step`, `status_code`, `details`, `correlation_id`, `retry_after_seconds` and `idempotency_key`; `COURIER_ERRORS`; `is_courier_error`.
+    - Lists: `for job in courier.list_jobs()` for every item, `.page()` for one page.
+    - `upload_proof` and `upload_vehicle_photo` take `bytes`, a binary file or a `pathlib.Path`.
+    - `stop=threading.Event()` ends a call and its waits; asyncio tasks are cancelled as usual.
+    - `construct_courier_event` checks a webhook and gives one of nine typed events.
+    - The types are made from the API contract (`python contract/generate.py`), with its words as docstrings.
+- **Fixes in the Partner, Storefront and OAuth clients:**
+    - Redirects are never followed, also with your own `httpx` client that follows them: the key, client secret and tokens stay with Waysdrop. A 3xx raises `WaysdropError` or `OAuthError` with its status. `OAuthClient` used to return `{}` for one.
+    - An answer that is not JSON (a proxy's HTML page) raises `WaysdropError` or `OAuthError` with the status, not a `JSONDecodeError`. `get_discovery` now raises `OAuthError`, not `httpx.HTTPStatusError`.
+    - Printing, `vars()` and logging no longer show the API key or the client secret. A client that holds one can't be pickled.
+    - A key, client secret, access token or shopper token with a space or line break raises `ValueError` before anything is sent. Before, the HTTP library put it in its error message. A key with a trailing line break was accepted.
+    - Every call has a time limit (`timeout`), also with your own `httpx` client that has none.
+- The package now has `py.typed`, so mypy and other type checkers read its type hints.
 - **Price offers in the Storefront API.** `storefront.price_offers`: `bounds`, `make`, `list`, `get`, `accept`, `counter`, `decline`, `withdraw`, on both clients. A signed-in shopper offers your store a lower price on a product whose `takesPriceOffers` is true. Every call takes `shopper_token`; those that change something also take `idempotency_key` and need a phone sign-in. Your store answers in Waysdrop.
 - **Buy at the agreed price.** `priceOfferId` on the items of `orders.quote` and `orders.create`, when the offer's `canOrder` is true. It is sold at the agreed price or refused (`PRICE_OFFER_UNAVAILABLE`), never at the full price instead. Quote lines and order items have `priceSource` (`LIST`, `OFFER`, `PRICE_OFFER`) and `priceOfferId`.
 - **Webhook `price_offer.updated`**, typed (`StorefrontPriceOfferUpdatedEvent`).

@@ -22,7 +22,12 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0"]
+# pyyaml: `python contract/generate.py`. jsonschema: the courier contract tests.
+dev = ["pytest>=8.0.0", "pyyaml>=6.0", "jsonschema>=4.18.0"]
+
+[tool.hatch.build.targets.sdist]
+# The API contract the courier types are made from is not part of the package.
+exclude = ["/contract"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/waysdrop"]
