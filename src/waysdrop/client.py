@@ -284,8 +284,14 @@ def _data_of(response: httpx.Response) -> object:
 
     fault, data = read_answer(status, response.content)
     retry_after = response.headers.get("Retry-After")
+    call_id = response.headers.get("X-Correlation-Id")
     if fault is not None:
-        raise WaysdropError(fault, status_code=status, retry_after_seconds=retry_after_header(retry_after))
+        raise WaysdropError(
+            fault,
+            status_code=status,
+            retry_after_seconds=retry_after_header(retry_after),
+            correlation_id=call_id,
+        )
 
     if not response.is_success:
         raise waysdrop_error_from(
@@ -293,6 +299,7 @@ def _data_of(response: httpx.Response) -> object:
             status_code=status,
             reason_phrase=response.reason_phrase,
             retry_after=retry_after,
+            correlation_id=call_id,
         )
 
     if isinstance(data, dict) and data.get("success") is True and "data" in data:

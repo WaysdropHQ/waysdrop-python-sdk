@@ -9,9 +9,13 @@ Transport rules, for every call here:
 - `idempotency_key` (`^[A-Za-z0-9_.:-]{1,255}$`) goes in the `Idempotency-Key` header. A
   malformed key, and a missing or empty `shopper_token` where the route needs one, raise
   `ValueError` (or `TypeError` for a non-string) before any request is sent.
-- Errors are `WaysdropError` with the code in `.code` (see `STOREFRONT_ERROR_STATUS`).
-  A store that is suspended, inactive or switched off is 403 `STORE_NOT_TRADING` on every call
-  except `catalogue.list_stores`.
+- A shopper token ends 30 minutes after its last use, at the latest 2 hours after sign-in. It
+  never changes. It works only with the API key and the store it was made for.
+- Errors are `WaysdropError` with the code in `.code` (see `STOREFRONT_ERROR_STATUS`, and
+  `COMMON_ERROR_STATUS` for the codes any call can return). A store that is suspended, inactive
+  or switched off is 403 `STORE_NOT_TRADING`, except on `catalogue.list_stores`, `shoppers.me`,
+  `shoppers.sign_out`, `orders.get`, `orders.list`, `returns`, and reading price offers.
+- Nothing is retried for you.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from waysdrop.storefront_types import (
     StorefrontMakePriceOfferRequest,
     StorefrontOffer,
     StorefrontOrder,
+    StorefrontOrderListItem,
     StorefrontOrderPlaced,
     StorefrontPage,
     StorefrontPriceOffer,
@@ -54,6 +59,7 @@ from waysdrop.storefront_types import (
     StorefrontReturnQuoteRequest,
     StorefrontShopper,
     StorefrontShopperSession,
+    StorefrontSignedOut,
     StorefrontStockPushResult,
     StorefrontStockRow,
     StorefrontStore,
@@ -215,6 +221,19 @@ def _me(store_id: str, shopper_token: str, limit: Optional[int], cursor: Optiona
     return StorefrontCall(
         "GET", _store_path(store_id, "/shoppers/me"), params=_query(limit=limit, cursor=cursor), headers=headers
     )
+
+
+def _sign_out(store_id: str, shopper_token: str) -> StorefrontCall:
+    headers = _headers(_shopper_headers(shopper_token, required=True))
+    return StorefrontCall("POST", _store_path(store_id, "/shoppers/sign-out"), headers=headers)
+
+
+def _list_orders(
+    store_id: str, updated_since: Union[datetime, str, None], limit: Optional[int], cursor: Optional[str]
+) -> StorefrontCall:
+    since = _iso_utc(updated_since) if updated_since is not None else None
+    params = _query(updatedSince=since, limit=limit, cursor=cursor)
+    return StorefrontCall("GET", _store_path(store_id, "/orders"), params=params)
 
 
 def _quote(store_id: str, body: StorefrontQuoteRequest, shopper_token: Optional[str]) -> StorefrontCall:
@@ -402,7 +421,10 @@ class StorefrontStock:
         limit: Optional[int] = None,
         cursor: Optional[str] = None,
     ) -> StorefrontPage[StorefrontBranchStock]:
-        """`GET .../branches/{branchId}/stock` (the store's own id is the main store's branch)."""
+        """`GET .../branches/{branchId}/stock` (the store's own id is the main store's branch).
+
+        To sell from the branch, quote and order with the row's `branchVariantId`, or its
+        `branchProductId` when that is None. The store's own ids sell from the main store."""
         return cast(
             "StorefrontPage[StorefrontBranchStock]", self._send(_list_stock(store_id, branch_id, limit, cursor))
         )
@@ -421,17 +443,19 @@ class StorefrontStock:
 
 
 class StorefrontShoppers:
-    """Sign a shopper in with a one-time code."""
+    """Sign a shopper in with a one-time code, and out again."""
 
     def __init__(self, send: SendSync) -> None:
         self._send = send
 
     def send_code(self, store_id: str, body: StorefrontLoginCodeRequest) -> StorefrontLoginCodeSent:
-        """`POST .../shoppers/login-code`: exactly one of `phone` and `email`."""
+        """`POST .../shoppers/login-code`: exactly one of `phone` and `email`.
+        On staging the code is always `000000`."""
         return cast(StorefrontLoginCodeSent, self._send(_send_code(store_id, body)))
 
     def verify(self, store_id: str, body: StorefrontVerifyRequest) -> StorefrontShopperSession:
-        """`POST .../shoppers/verify`: returns the shopper token."""
+        """`POST .../shoppers/verify`: returns the shopper token. It ends 30 minutes after its
+        last use, at the latest 2 hours after sign-in (`sessionEndsAt`), and it never changes."""
         return cast(StorefrontShopperSession, self._send(_verify(store_id, body)))
 
     def me(
@@ -445,9 +469,17 @@ class StorefrontShoppers:
         """`GET .../shoppers/me`: the shopper and their orders (`shopper_token` required)."""
         return cast(StorefrontShopper, self._send(_me(store_id, shopper_token, limit, cursor)))
 
+    def sign_out(self, store_id: str, *, shopper_token: str) -> StorefrontSignedOut:
+        """`POST .../shoppers/sign-out`: end this shopper token at once. The shopper's other
+        sign-ins stay.
+
+        `SHOPPER_TOKEN_INVALID` means it had ended already: treat it as signed out. After any
+        other failure the token may still work: send the sign-out again."""
+        return cast(StorefrontSignedOut, self._send(_sign_out(store_id, shopper_token)))
+
 
 class StorefrontOrders:
-    """Quote a bag, place an order, read an order."""
+    """Quote a bag, place an order, read and list orders."""
 
     def __init__(self, send: SendSync) -> None:
         self._send = send
@@ -467,12 +499,33 @@ class StorefrontOrders:
         idempotency_key: str,
     ) -> StorefrontOrderPlaced:
         """`POST .../orders` (`shopper_token` and `idempotency_key` required). A total that
-        changed since the quote is 409 `TOTAL_CHANGED` (`details["total"]` is the new one)."""
+        changed since the quote is 409 `TOTAL_CHANGED` (`details["total"]` is the new one).
+
+        The shopper comes back to your `returnUrl` with `?ref=<paymentReference>`. Coming back
+        is not proof of payment: read the order."""
         return cast(StorefrontOrderPlaced, self._send(_create_order(store_id, body, shopper_token, idempotency_key)))
 
     def get(self, store_id: str, order_id: str, *, shopper_token: Optional[str] = None) -> StorefrontOrder:
         """`GET .../orders/{orderId}`."""
         return cast(StorefrontOrder, self._send(_get_order(store_id, order_id, shopper_token)))
+
+    def list(
+        self,
+        store_id: str,
+        *,
+        updated_since: Union[datetime, str, None] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> StorefrontPage[StorefrontOrderListItem]:
+        """`GET .../orders`: the orders of this store and its branches placed with any of your
+        account's API keys, newest first. No shopper token, and nothing about the shopper.
+
+        To catch up after your server was down, send `updated_since` (a minute before your last
+        good read), keep it the same on every page and read every page. An order can come
+        twice. A `datetime` is sent as ISO 8601 UTC (a naive one counts as UTC); text is sent
+        as you give it."""
+        call = _list_orders(store_id, updated_since, limit, cursor)
+        return cast("StorefrontPage[StorefrontOrderListItem]", self._send(call))
 
 
 class StorefrontReturns:
@@ -710,6 +763,10 @@ class AsyncStorefrontShoppers:
     ) -> StorefrontShopper:
         return cast(StorefrontShopper, await self._send(_me(store_id, shopper_token, limit, cursor)))
 
+    async def sign_out(self, store_id: str, *, shopper_token: str) -> StorefrontSignedOut:
+        """Async `StorefrontShoppers.sign_out`."""
+        return cast(StorefrontSignedOut, await self._send(_sign_out(store_id, shopper_token)))
+
 
 class AsyncStorefrontOrders:
     """Async `StorefrontOrders`."""
@@ -736,6 +793,18 @@ class AsyncStorefrontOrders:
 
     async def get(self, store_id: str, order_id: str, *, shopper_token: Optional[str] = None) -> StorefrontOrder:
         return cast(StorefrontOrder, await self._send(_get_order(store_id, order_id, shopper_token)))
+
+    async def list(
+        self,
+        store_id: str,
+        *,
+        updated_since: Union[datetime, str, None] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> StorefrontPage[StorefrontOrderListItem]:
+        """Async `StorefrontOrders.list`."""
+        call = _list_orders(store_id, updated_since, limit, cursor)
+        return cast("StorefrontPage[StorefrontOrderListItem]", await self._send(call))
 
 
 class AsyncStorefrontReturns:

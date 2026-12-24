@@ -116,7 +116,11 @@ class WebhookEventV2(TypedDict):
     time, so keep a default branch when you branch on it. Dedupe on `id`; drop an
     event whose `sequence` is lower than one already applied for the same
     `data["object"]["object"]` + `data["object"]["id"]`. For the Storefront
-    types, narrow it with `is_storefront_webhook_event`."""
+    types, narrow it with `is_storefront_webhook_event`.
+
+    On `order.*`, `subtotal`, `deliveryFee` and `total` are in US dollars, and so is
+    `amount` on `payment.*`; `charge` is the money in the shopper's currency (it can be
+    None or missing on an older order)."""
 
     id: str
     type: str

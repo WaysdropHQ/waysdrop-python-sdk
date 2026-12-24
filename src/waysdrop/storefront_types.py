@@ -3,6 +3,8 @@
 Field for field the same as the Node SDK's `src/storefront.ts`.
 
 - A field the API sends as `null` is `Optional[...]` (the key is always there).
+- A response key added after a type was first published is `NotRequired`, so dicts you build
+  yourself (test fakes) still type-check. The API sends it: its comment says when it is `None`.
 - An optional request field is `NotRequired` and is left out of the JSON when unset: never send `None`.
 - Money is `MoneyWire` (integer minor units in a string), never a float.
 - Enums that come back from the server are open (`Union[Literal[...], str]`): an unknown value
@@ -75,6 +77,8 @@ class StorefrontHours(TypedDict):
     opensAt: Optional[str]
     timezone: str
     openingHours: list[StorefrontOpeningDay]
+    # During a holiday the store (or branch) planned, when it opens again; None otherwise.
+    closedUntil: NotRequired[Optional[str]]
 
 
 StorefrontReturnPayer = Union[Literal["STORE", "CUSTOMER", "SPLIT"], str]
@@ -120,7 +124,8 @@ class StorefrontBranchAddress(TypedDict):
 
 class StorefrontLatLng(TypedDict):
     lat: float
-    lng: float
+    lng: float  # the same as `lon`, under its first name
+    lon: NotRequired[float]  # as in delivery addresses
 
 
 class StorefrontBranch(StorefrontHours):
@@ -239,10 +244,15 @@ class StorefrontOffer(TypedDict):
 
 
 class StorefrontBranchStock(TypedDict):
-    """What a branch can sell now. `productId` and `variantId` are None for an item only the branch sells."""
+    """What a branch can sell now. `productId` and `variantId` are the store's own ids, None for
+    an item only the branch sells (`variantId` also without variants)."""
 
     productId: Optional[str]
     variantId: Optional[str]
+    # This branch's own ids. To sell from this branch, quote and order with `branchVariantId`,
+    # or with `branchProductId` when that is None. The store's own ids sell from the main store.
+    branchProductId: NotRequired[str]
+    branchVariantId: NotRequired[Optional[str]]  # None for a product without variants
     sku: Optional[str]
     available: Optional[int]
     stockState: StorefrontStockState
@@ -472,6 +482,8 @@ class StorefrontPickup(TypedDict):
     """PICKUP takes only a branch and notes."""
 
     method: Literal["PICKUP"]
+    # Every item must be sold by it (`PICKUP_BRANCH_MISMATCH`): use the branch's own ids from
+    # `stock.list`.
     branchId: NotRequired[str]
     notes: NotRequired[str]
 
@@ -514,7 +526,8 @@ class StorefrontBagLineIssue(TypedDict):
     code: StorefrontLineIssueCode
     message: str
     available: Optional[int]
-    reason: NotRequired[StorefrontPriceOfferMissReason]  # on PRICE_OFFER_UNAVAILABLE
+    # On PRICE_OFFER_UNAVAILABLE, what is wrong with the price offer. None otherwise.
+    reason: NotRequired[Optional[StorefrontPriceOfferMissReason]]
 
 
 class StorefrontBagLine(TypedDict):
@@ -561,6 +574,9 @@ class StorefrontShipmentOpening(TypedDict):
     isOpenNow: Optional[bool]
     opensAt: Optional[str]
     opensLabel: Optional[str]
+    # During a holiday the seller planned, when it is back; it takes no orders until then.
+    closedUntil: NotRequired[Optional[str]]
+    closedUntilLabel: NotRequired[Optional[str]]  # the same in the seller's time, ready to show
 
 
 class StorefrontShipmentPickup(TypedDict):
@@ -621,8 +637,9 @@ class StorefrontAppliedOffer(TypedDict):
     id: Optional[str]
     name: Optional[str]
     code: Optional[str]
-    mechanic: StorefrontOfferKind
+    mechanic: StorefrontOfferKind  # the same as `kind`, under its first name
     saving: MoneyWire
+    kind: NotRequired[StorefrontOfferKind]  # how it works, as in the list of offers
 
 
 class StorefrontRefusedCode(TypedDict):
@@ -633,7 +650,8 @@ class StorefrontRefusedCode(TypedDict):
 
 class StorefrontOfferProgress(TypedDict):
     offerId: str
-    mechanic: StorefrontOfferKind
+    mechanic: StorefrontOfferKind  # the same as `kind`, under its first name
+    kind: NotRequired[StorefrontOfferKind]  # how it works, as in the list of offers
     text: str
     moreUnits: Optional[int]
     moreAmount: Optional[MoneyWire]
@@ -706,7 +724,7 @@ class StorefrontLoginCodeSent(TypedDict):
 
 class StorefrontVerifyByPhone(StorefrontPhoneContact):
     loginId: str
-    code: str  # the 6-digit code
+    code: str  # the 6-digit code; on staging always "000000"
 
 
 class StorefrontVerifyByEmail(StorefrontEmailContact):
@@ -718,11 +736,22 @@ StorefrontVerifyRequest = Union[StorefrontVerifyByPhone, StorefrontVerifyByEmail
 
 
 class StorefrontShopperSession(TypedDict):
-    """Keep `shopperToken` on your server and pass it per call as `shopper_token`."""
+    """Keep `shopperToken` on your server and pass it per call as `shopper_token`. It never
+    changes."""
 
     shopperToken: str
+    # When the token ends if it is not used again: 30 minutes after its last use. Every call
+    # with the token moves it, never past `sessionEndsAt`.
     expiresAt: str
-    canOrder: bool
+    canOrder: bool  # False for an email sign-in: it reads orders, but can't order or book a return
+    # When it ends however much it is used: 2 hours after sign-in.
+    sessionEndsAt: NotRequired[str]
+
+
+class StorefrontSignedOut(TypedDict):
+    """The answer of `shoppers.sign_out`: the token no longer works."""
+
+    signedOut: Literal[True]
 
 
 StorefrontOrderStatus = Union[
@@ -746,14 +775,28 @@ class StorefrontOrderSummary(TypedDict):
     placedAt: str
     total: MoneyWire
     payment: StorefrontPaymentState
+    # Orders paid together share it, and the webhooks carry it. None on an old order.
+    checkoutId: NotRequired[Optional[str]]
+    # The `ref` your return page gets. Orders paid together share it. None on an old order.
+    paymentReference: NotRequired[Optional[str]]
+
+
+class StorefrontOrderListItem(StorefrontOrderSummary):
+    """One order of `orders.list`."""
+
+    # The last change to the order, its delivery or its refund: what `updated_since` asks.
+    updatedAt: str
 
 
 class StorefrontShopper(TypedDict):
     name: Optional[str]
-    phone: Optional[str]
+    phone: Optional[str]  # masked
     email: Optional[str]
     canOrder: bool
     orders: StorefrontPage[StorefrontOrderSummary]
+    # When the shopper token ends, as this call left it (see `StorefrontShopperSession`).
+    expiresAt: NotRequired[str]
+    sessionEndsAt: NotRequired[str]
 
 
 # ---------------------------------------------------------------- orders
@@ -791,6 +834,10 @@ class StorefrontOrderPlaced(TypedDict):
     paymentUrl: Optional[str]
     cancelUrlUsed: Optional[bool]
     payBefore: Optional[str]
+    # Save both. The payment these orders share: orders and webhooks carry it too.
+    checkoutId: NotRequired[str]
+    # The `ref` your return page gets: match the shopper who comes back with it.
+    paymentReference: NotRequired[Optional[str]]
 
 
 class StorefrontOrderItem(TypedDict):
@@ -857,7 +904,11 @@ class StorefrontReturnFee(TypedDict):
     shopperPays: MoneyWire
 
 
-StorefrontRefundStatus = Union[Literal["AWAITING_STORE", "DISPUTED", "DUE", "REFUNDED"], str]
+# DUE: on its way. DECLINED: no refund. NEEDS_SUPPORT: Waysdrop support is finishing it by hand,
+# so it is not a "no".
+StorefrontRefundStatus = Union[
+    Literal["AWAITING_STORE", "DISPUTED", "DUE", "REFUNDED", "DECLINED", "NEEDS_SUPPORT"], str
+]
 
 
 class StorefrontReturnItem(TypedDict):

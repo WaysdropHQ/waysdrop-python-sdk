@@ -118,6 +118,30 @@ def test_base_error_reads_field_reason_and_retry_after():
     assert len(errors.MULTI_STOP_ERROR_STATUS) == 32
 
 
+def test_error_fields_from_the_body():
+    body = {
+        "message": "Check the fields.",
+        "correlationId": "corr-1",
+        "details": {
+            "code": "VALIDATION_FAILED",
+            "nextStep": "Fix the fields.",
+            "errors": [{"field": "limit", "message": "at most 50"}, {"field": "x"}, "text"],
+        },
+    }
+    err = errors.waysdrop_error_from(body, status_code=400, correlation_id="from-header")
+    assert err.errors == [{"field": "limit", "message": "at most 50"}]
+    assert (err.next_step, err.correlation_id) == ("Fix the fields.", "corr-1")
+    bare = errors.waysdrop_error_from({"details": {"errors": None}}, status_code=400, correlation_id="from-header")
+    assert (bare.errors, bare.next_step, bare.correlation_id) == ([], None, "from-header")
+
+
+def test_common_and_storefront_codes():
+    assert errors.COMMON_ERROR_STATUS["SERVICE_BUSY"] == 503
+    assert errors.STOREFRONT_ERROR_STATUS["PHONE_COUNTRY_UNAVAILABLE"] == 422
+    assert errors.STOREFRONT_ERROR_STATUS["PRICING_UNAVAILABLE"] == 503
+    assert errors.MULTI_STOP_ERROR_STATUS["PRICING_UNAVAILABLE"] == 422
+
+
 def test_minor_units():
     assert money.minor_units(1_500_000, "NGN") == {"amountMinor": "1500000", "currency": "NGN"}
     assert money.parse_minor_units({"amountMinor": "9007199254740993", "currency": "NGN"}) == 9007199254740993
@@ -190,6 +214,8 @@ if __name__ == "__main__":
     test_waysdrop_error_code_for_removed_size()
     test_recipient_phone_required_error()
     test_base_error_reads_field_reason_and_retry_after()
+    test_error_fields_from_the_body()
+    test_common_and_storefront_codes()
     test_minor_units()
     test_package_types_have_weight_not_size()
     test_oauth_client_id()

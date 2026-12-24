@@ -244,9 +244,11 @@ except RecipientPhoneRequiredError as err:
 | `shoppers.send_code(store_id, body)`                                       | `POST .../shoppers/login-code`          | `StorefrontLoginCodeSent`                |
 | `shoppers.verify(store_id, body)`                                          | `POST .../shoppers/verify`              | `StorefrontShopperSession`               |
 | `shoppers.me(store_id, *, shopper_token, limit, cursor)`                   | `GET .../shoppers/me`                   | `StorefrontShopper`                      |
+| `shoppers.sign_out(store_id, *, shopper_token)`                            | `POST .../shoppers/sign-out`            | `StorefrontSignedOut`                    |
 | `orders.quote(store_id, body, *, shopper_token=None)`                      | `POST .../quote`                        | `StorefrontBagQuote`                     |
 | `orders.create(store_id, body, *, shopper_token, idempotency_key)`         | `POST .../orders`                       | `StorefrontOrderPlaced`                  |
 | `orders.get(store_id, order_id, *, shopper_token=None)`                    | `GET .../orders/{orderId}`              | `StorefrontOrder`                        |
+| `orders.list(store_id, *, updated_since, limit, cursor)`                   | `GET .../orders`                        | `StorefrontPage[StorefrontOrderListItem]` |
 | `price_offers.bounds(store_id, *, variant_id?, product_id?, quantity, shopper_token)` | `GET .../price-offers/bounds` | `StorefrontPriceOfferBounds` |
 | `price_offers.make(store_id, body, *, shopper_token, idempotency_key)`    | `POST .../price-offers`                 | `StorefrontPriceOffer`                   |
 | `price_offers.list(store_id, *, shopper_token, limit?, cursor?)`          | `GET .../price-offers`                  | `StorefrontPage[StorefrontPriceOffer]`   |
@@ -256,7 +258,7 @@ except RecipientPhoneRequiredError as err:
 | `returns.quote(store_id, order_id, body, *, shopper_token)`                | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote`                 |
 | `returns.book(store_id, order_id, body, *, shopper_token, idempotency_key)` | `POST .../orders/{orderId}/return`     | `StorefrontReturn`                       |
 
-A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` on every call except `catalogue.list_stores` (`is_waysdrop_error(err, "STORE_NOT_TRADING")`).
+A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` (`is_waysdrop_error(err, "STORE_NOT_TRADING")`). These calls still work: `catalogue.list_stores`, `shoppers.me`, `shoppers.sign_out`, `orders.get`, `orders.list`, `returns`, and reading price offers.
 
 ```python
 import uuid
@@ -305,9 +307,84 @@ except Exception as err:
         raise
 ```
 
+**Sign-in.** A shopper token ends 30 minutes after its last use (`expiresAt`), and at the latest 2 hours after sign-in (`sessionEndsAt`). It never changes. On staging the code is always `000000`. When the shopper signs out of your site, end the token:
+
+```python
+from waysdrop import WaysdropError
+
+try:
+    sf.shoppers.sign_out(store_id, shopper_token=token)
+except WaysdropError as err:
+    # SHOPPER_TOKEN_INVALID: it had ended already. Anything else: it may still work, so send it again.
+    if err.code != "SHOPPER_TOKEN_INVALID":
+        raise
+```
+
+**Orders you missed.** Webhooks tell you when an order changes. If your server was down, ask for what changed since your last good read:
+
+```python
+from datetime import datetime, timedelta, timezone
+
+started = datetime.now(timezone.utc)
+updated_since = last_read_at - timedelta(minutes=1)  # a minute back, so nothing is missed
+cursor = None
+while True:
+    # Same `updated_since` on every page.
+    orders = sf.orders.list(store_id, updated_since=updated_since, limit=50, cursor=cursor)
+    for order in orders["items"]:
+        save_order(order)  # an order can come twice: save by order["orderId"]
+    cursor = orders["page"]["nextCursor"]
+    if cursor is None:
+        break
+last_read_at = started
+```
+
+It lists the orders of the store and its branches placed with any of your account's API keys, newest first, without anything about the shopper.
+
+**Match the payment.** `orders.create` gives a `checkoutId` and a `paymentReference`. Save them: the shopper comes back to your `returnUrl` with `?ref=<paymentReference>`, and orders carry both. Coming back is not proof of payment.
+
+**Sell from a branch.** The store's own product ids sell from the main store. To sell from a branch, quote and order with the ids of its stock row:
+
+```python
+rows = sf.stock.list(store_id, branch_id)["items"]  # one page: follow nextCursor for more
+row = next((r for r in rows if r["sku"] == "BX-M-BLK" and r["stockState"] != "SOLD_OUT"), None)
+if row is not None:
+    variant_id = row.get("branchVariantId")  # None for a product without variants
+    if variant_id:
+        item = {"variantId": variant_id, "quantity": 1}
+    else:
+        item = {"productId": row["branchProductId"], "quantity": 1}
+    from_branch = sf.orders.quote(store_id, {"items": [item]})
+```
+
+**When a call fails.** Every refusal is a `WaysdropError`: branch on `err.code`, and for a code you don't know go by `err.status_code`.
+
+```python
+try:
+    sf.orders.quote(store_id, {"items": items, "delivery": delivery})
+except WaysdropError as err:
+    for problem in err.errors:  # each wrong field of a VALIDATION_FAILED
+        log.warning("%s: %s", problem["field"], problem["message"])
+    # next_step is for you and your team: never show it to a shopper.
+    log.warning("%s %s %s (%s) call %s", err.status_code, err.code, err, err.next_step, err.correlation_id)
+```
+
+`STOREFRONT_ERROR_STATUS` lists the Storefront codes with their status, and `COMMON_ERROR_STATUS` those any `/api/*` call can return:
+
+| Status | `err.code` | What to do |
+| ------ | ---------- | ---------- |
+| 400 | `VALIDATION_FAILED` | Fix the fields in `err.errors`. It is empty when no single field is wrong, such as a body that is not JSON: read the message. |
+| 401, 403 | `API_KEY_...`, `SECRET_KEY_IN_BROWSER` | The key is missing, wrong, expired, switched off or not allowed here. `err.next_step` says what to do. |
+| 402 | `API_BILLING_UNPAID` | Top up your merchant wallet. |
+| 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Change the request. Sending it again does not help. |
+| 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, and the Storefront's limits | Wait `err.retry_after_seconds`. Only a `PRICE_OFFER_LIMIT` with `err.details["limit"]` `TOO_MANY_LIVE` has none: an open offer must be answered or withdrawn first. |
+| 503 | `MAINTENANCE` | Nothing was done. Send it again after `err.retry_after_seconds`, with the same idempotency key. |
+| 503 | `SERVICE_BUSY` | The problem is on our side. Keep the shopper token, and try again after `err.retry_after_seconds`, with the same idempotency key. |
+
+`err.next_step` is always there on a refused key, a 429, `MAINTENANCE` and `SERVICE_BUSY`. Log `err.correlation_id`, and send it to Waysdrop support when you need help. Nothing is retried for you. `PRICING_UNAVAILABLE` is 503 on a Storefront quote, order or price offer (try again in a moment), and 422 on deliveries and return quotes (the route can't be priced).
+
 - **One thing per request shape** (for a type checker; the SDK sends what you give it): a stock row names one of `sku`, `variantId` and `productId` (the server answers `ONE_IDENTIFIER` otherwise); a bag item is a `variantId` (with an optional `productId`) or a `productId` alone; a delivery is `StorefrontDeliveryNow` (no date or slot), `StorefrontDeliveryScheduled` (`date` and `slot`) or `StorefrontPickup` (`branchId` and `notes` only); a sign-in contact is exactly one of `phone` and `email`.
 - **Row results are not errors:** `stock.set` and `catalogue.sync_products` answer 200 even when rows fail; read each row's `status` and `error`.
-- **Errors:** `STOREFRONT_ERROR_STATUS` maps each `details.code` to its HTTP status; `err.retry_after_seconds` is the `Retry-After` of a 429.
 - **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`, `price_offer.updated`). After you verify the signature of the raw body, `is_storefront_webhook_event(event, "inventory.updated")` narrows a parsed event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `data["object"]["reload"]` again.
 
 ### Wallet & payments
@@ -379,6 +456,7 @@ except WebhookSignatureError as err:
 - The timestamp must be within `tolerance_seconds` (default 300, both past and future). `now` returns unix **seconds**, for tests. A bad option raises `ValueError`, never passes.
 - The error message never contains the body, the header, a signature or a secret. Do not log them either.
 - `is_webhook_signature_error(err, reason=None)` checks the type and optionally the reason. The legacy `verify_signature` is unchanged.
+- **Money in order events:** on `order.*`, `subtotal`, `deliveryFee` and `total` are in US dollars, and so is `amount` on `payment.*`. `charge` is the money in the shopper's currency: what they pay, or on a refund what they got back. It can be null or missing on an older order.
 
 ---
 
