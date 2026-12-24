@@ -144,10 +144,13 @@ class WaysdropClient:
         return cast(AccountSummary, self._get("/api/account"))
 
     def get_exchange_rate(self, from_currency: str, to_currency: str) -> ExchangeRateResponse:
-        return cast(ExchangeRateResponse, self._get("/api/exchange-rate", from_=from_currency, to=to_currency))
+        # `from` is a Python keyword, so the two names go in as a dict.
+        pair: dict[str, object] = {"from": from_currency, "to": to_currency}
+        return cast(ExchangeRateResponse, self._get("/api/exchange-rate", **pair))
 
     def convert_currency(self, amount: float, from_currency: str, to_currency: str) -> ConvertCurrencyResponse:
-        return cast(ConvertCurrencyResponse, self._get("/api/convert", amount=amount, from_=from_currency, to=to_currency))
+        pair: dict[str, object] = {"from": from_currency, "to": to_currency}
+        return cast(ConvertCurrencyResponse, self._get("/api/convert", amount=amount, **pair))
 
     def list_deliveries(
         self,

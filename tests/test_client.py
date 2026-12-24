@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
+from waysdrop import WaysdropClient
 from waysdrop.errors import WaysdropError, infer_base_url, infer_key_type, validate_api_key
 from waysdrop.webhooks import parse_webhook, verify_signature
 
@@ -43,3 +45,16 @@ def test_waysdrop_error():
     err = WaysdropError("quota", status_code=429, quota={"limit": 1000})
     assert err.status_code == 429
     assert err.quota == {"limit": 1000}
+
+
+def test_exchange_rate_and_convert_name_the_currencies_from_and_to():
+    queries: list[dict[str, str]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        queries.append(dict(request.url.params))
+        return httpx.Response(200, json={})
+
+    client = WaysdropClient(SIGNATURE["apiKey"], client=httpx.Client(transport=httpx.MockTransport(answer)))
+    client.get_exchange_rate("NGN", "USD")
+    client.convert_currency(10.5, "NGN", "USD")
+    assert queries == [{"from": "NGN", "to": "USD"}, {"amount": "10.5", "from": "NGN", "to": "USD"}]
