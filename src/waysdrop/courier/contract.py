@@ -1343,7 +1343,7 @@ class PingEvent(TypedDict):
 
 
 CourierEventType = Literal["job.requested", "job.request_closed", "job.assigned", "job.unassigned", "job.changed", "job.cancelled", "job.completed", "rider.updated", "vehicle.updated", "ping"]
-"""The nine event types Waysdrop sends a courier company."""
+"""The ten event types Waysdrop sends a courier company."""
 
 
 COURIER_EVENT_TYPES: Final[Tuple[CourierEventType, ...]] = (
@@ -1358,7 +1358,7 @@ COURIER_EVENT_TYPES: Final[Tuple[CourierEventType, ...]] = (
     "vehicle.updated",
     "ping",
 )
-"""The nine event types Waysdrop sends a courier company."""
+"""The ten event types Waysdrop sends a courier company."""
 
 
 CourierEvent = Union[
