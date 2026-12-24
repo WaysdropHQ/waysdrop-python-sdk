@@ -198,7 +198,7 @@ COURIER_ERRORS: Final[Dict[CourierErrorCode, CourierErrorInfo]] = {
     "RIDER_NOT_ELIGIBLE": CourierErrorInfo(422, "This rider cannot take the job or vehicle.", "See `details.reason` (`RiderIneligibleReason`) and fix it, or choose another rider."),
     "RIDER_NOT_FOUND": CourierErrorInfo(404, "No rider of yours has this id.", "Use an `id` from `listRiders`. An invited rider has none until they accept."),
     "SECRET_KEY_IN_BROWSER": CourierErrorInfo(403, "The call came from a web page, where anyone can copy the key.", "Call from your server, and replace this key."),
-    "SERVICE_BUSY": CourierErrorInfo(503, "We cannot take this change right now. Reads still work.", "Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done."),
+    "SERVICE_BUSY": CourierErrorInfo(503, "We cannot take this call right now. Reads often still work; in maintenance nothing does.", "Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done."),
     "STOPS_INVALID_INPUT": CourierErrorInfo(400, "A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup.", "Fix the field in `details.field`."),
     "STOP_NOT_FOUND": CourierErrorInfo(404, "No such stop, or this rider does not have its job.", "Read the job: check `riderId` and the stop ids."),
     "STOP_OUT_OF_ORDER": CourierErrorInfo(409, "Another stop comes first.", "Work on the job's `nextStopId`."),
@@ -708,13 +708,13 @@ TripPayReviewStatus = Literal["UNDER_REVIEW", "APPROVED", "REJECTED"]
 """Where the check of the trip pay is.
 
 - `UNDER_REVIEW`: staff are checking it; nothing is paid yet. Next: `APPROVED` or `REJECTED`. Do: nothing, wait for `job.changed`
-- `APPROVED`: final. It was paid to your company
+- `APPROVED`: final. It is paid to your company: at once, or, for a drop-off approved while the job still runs, with the job's `pay`
 - `REJECTED`: final. It is not paid. Contact support if you have a question
 """
 
 
 class TripPayReview(TypedDict):
-    """The check of the pay for a failed pickup."""
+    """The check of the pay for a failed pickup or drop-off."""
 
     status: Union[TripPayReviewStatus, str]
     """Where the check is."""
@@ -756,9 +756,9 @@ class JobStop(TypedDict):
     failedReason: Optional[Union[StopFailReason, str]]
     """Why it failed. Null unless it failed, or while `graceEndsAt` runs."""
     tripPay: Optional[MoneyWire]
-    """What the trip to this failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it."""
+    """What the trip to this failed stop earns, after commission. For a drop-off it is the way there and the way back, and it is set only if staff checked it: else that pay is just part of the job's `pay`. Null when it earns nothing, while staff check it, and when they reject it."""
     tripPayReview: Optional[TripPayReview]
-    """Set when Waysdrop staff check that pay first. It stays here after the job is over. Null: no check."""
+    """Set when Waysdrop staff check that pay first. It stays here after the job is over. Until they approve, the job's `pay` leaves it out. Null: no check."""
     graceEndsAt: Optional[str]
     """A failure was reported, and counts from this time. Until then the stop can still be completed. Null: none reported."""
 
@@ -1077,7 +1077,7 @@ class JobChangedEventObject(TypedDict):
     riderId: Optional[str]
     """The rider who has the job. Null for a request, or while the job rests at a sorting centre, between two riders."""
     changes: List[Union[Literal["STATUS", "STOPS", "PAY", "EXPIRES_AT", "PAYMENT_MISSED", "TRIP_PAY_REVIEW"], str]]
-    """What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over."""
+    """What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup or drop-off; read the job. This one can come after the job is over."""
     expiresAt: Optional[str]
     """Answer the request before this. Null for a job."""
     stops: List[JobChangedEventObjectStop]
@@ -1096,7 +1096,7 @@ class JobChangedEventData(TypedDict):
 class JobChangedEvent(TypedDict):
     """`job.changed`: The state, stops or pay of your job changed, or a request got more time or opened again.
 
-    Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
+    Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup or drop-off. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
     """
 
     id: str
@@ -1515,9 +1515,9 @@ class StopActionResult(TypedDict):
     skippedStopIds: List[str]
     """Drop-offs a failed pickup made pointless. Else empty."""
     tripPay: Optional[MoneyWire]
-    """What the trip to a failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it."""
+    """What the trip to a failed stop earns, after commission. For a drop-off, set only if staff checked it. Null when it earns nothing, while staff check it, and when they reject it."""
     tripPayReview: Optional[TripPayReview]
-    """Set when Waysdrop staff check the trip pay of a failed pickup before paying it. Null: no check."""
+    """Set when Waysdrop staff check the trip pay of a failed pickup or drop-off before paying it. A drop-off is checked when only your server said the rider was there. Null: no check."""
 
 
 class PickupCode(TypedDict):
