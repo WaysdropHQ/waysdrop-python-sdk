@@ -45,7 +45,7 @@ with WaysdropClient(
     account = client.get_account()
 ```
 
-`AsyncWaysdropClient` has the same calls, with the same arguments and errors, awaited. Unlike the sync client, its `get_account` and `list_fleet_types` never add `display_currency` to the query.
+`AsyncWaysdropClient` has the same calls, with the same arguments and errors, awaited.
 
 ```python
 import asyncio

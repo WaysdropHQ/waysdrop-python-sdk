@@ -466,9 +466,8 @@ class AsyncWaysdropClient(_ClientBase):
         )
 
     async def list_fleet_types(self) -> list[FleetType]:
-        """Async `WaysdropClient.list_fleet_types`. Unlike it, never adds the client's
-        `display_currency` to the query."""
-        return cast(list[FleetType], await self._send(_get("/api/fleet-types", None)))
+        """Async `WaysdropClient.list_fleet_types`."""
+        return cast(list[FleetType], await self._send(_get("/api/fleet-types", self._display_currency)))
 
     async def get_pricing(self, body: dict, *, currency: str | None = None) -> PricingResponse:
         """Async `WaysdropClient.get_pricing`."""
@@ -522,9 +521,8 @@ class AsyncWaysdropClient(_ClientBase):
         )
 
     async def get_account(self) -> AccountSummary:
-        """Async `WaysdropClient.get_account`. Unlike it, never adds the client's
-        `display_currency` to the query."""
-        return cast(AccountSummary, await self._send(_get("/api/account", None)))
+        """Async `WaysdropClient.get_account`."""
+        return cast(AccountSummary, await self._send(_get("/api/account", self._display_currency)))
 
     async def get_exchange_rate(self, from_currency: str, to_currency: str) -> ExchangeRateResponse:
         """Async `WaysdropClient.get_exchange_rate`."""

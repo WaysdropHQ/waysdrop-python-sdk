@@ -139,10 +139,6 @@ def test_every_call_sends_the_same_request_from_both_clients(options: dict[str, 
                 expected = call(sync)
                 assert await call(client) == expected, name
                 ours, theirs = sent[-1], sent_async[-1]
-                if options and name in ("get_account", "list_fleet_types"):
-                    # Published this way: the async client leaves the display currency out here.
-                    assert str(ours[1]) == f"{theirs[1]}?currency=NGN"
-                    ours = (ours[0], theirs[1], *ours[2:])
                 assert theirs == ours, name
         assert http.is_closed
 

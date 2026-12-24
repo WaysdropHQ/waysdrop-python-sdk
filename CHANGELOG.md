@@ -36,6 +36,7 @@
 - **`AsyncWaysdropClient` has every call of `WaysdropClient`**, `create_delivery_request` included, with the same names, arguments, errors and idempotency keys. It also works with `async with`. It had four.
 - **Fix:** `get_exchange_rate` and `convert_currency` send `from`. They sent `from_`, so the API refused every call.
 - **Fix:** `WaysdropError`, `OAuthError` and `WebhookSignatureError` can be pickled, so they survive a queue or another process.
+- **Fix:** `AsyncWaysdropClient.get_account` and `list_fleet_types` add the client's `display_currency`, as `WaysdropClient` does. They left it out.
 
 ## 2.4.0 (API 3.1.0) - 2026-12-23
 
