@@ -298,7 +298,7 @@ class WaysdropClient(_ClientBase):
 
         Raises `WaysdropError` with `COLLECTION_NOT_READY` (no courier yet: the link is sent by
         itself once one takes the delivery), `COLLECTION_LINK_NOT_NEEDED` (see `err.reason`) or
-        `COLLECTION_LINK_LIMIT` (wait `err.details["retryAfterSec"]` seconds). Secret key only."""
+        `COLLECTION_LINK_LIMIT` (wait `err.retry_after_seconds`). Secret key only."""
         return cast(ResendCollectionLinkResponse, self._send(_resend_collection_link(delivery_id)))
 
     def create_or_update_package(

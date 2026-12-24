@@ -58,7 +58,7 @@ DELIVERY_REQUEST_ERROR_STATUS: dict[str, int] = {
 
 # Codes `resend_collection_link` returns. COLLECTION_LINK_NOT_NEEDED says why in `err.reason`
 # (FINISHED, NO_LINK_USED or NO_CONTACT). The wait of COLLECTION_LINK_LIMIT is in
-# `err.details["retryAfterSec"]`.
+# `err.retry_after_seconds`.
 COLLECTION_LINK_ERROR_STATUS: dict[str, int] = {
     "DELIVERY_NOT_FOUND": 404,
     "COLLECTION_NOT_READY": 409,

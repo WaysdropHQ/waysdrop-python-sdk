@@ -108,11 +108,11 @@ def test_resend_collection_link_gives_where_it_went() -> None:
 
 
 def test_resend_collection_link_limit_says_how_long_to_wait() -> None:
-    limit = api_error(429, "COLLECTION_LINK_LIMIT", {"retryAfterSec": 42})
+    limit = api_error(429, "COLLECTION_LINK_LIMIT", headers={"Retry-After": "42"})
     with Stub(lambda _r, _i: limit) as stub:
         for error in resend_with_both_clients(stub.base_url):
             assert isinstance(error, WaysdropError)
             assert error.code is not None and COLLECTION_LINK_ERROR_STATUS[error.code] == error.status_code == 429
-            assert error.details is not None and error.details["retryAfterSec"] == 42
+            assert error.retry_after_seconds == 42
         # One request each: the SDK does not retry.
         assert len(stub.requests) == 2
