@@ -336,14 +336,14 @@ class Types:
         self.add(
             "CourierEventType",
             f"CourierEventType = {literal(kinds)}\n"
-            + docstring("The nine event types Waysdrop sends a courier company."),
+            + docstring("The ten event types Waysdrop sends a courier company."),
         )
         self.add(
             "COURIER_EVENT_TYPES",
             "COURIER_EVENT_TYPES: Final[Tuple[CourierEventType, ...]] = (\n"
             + "".join(f"    {json.dumps(k)},\n" for k in kinds)
             + ")\n"
-            + docstring("The nine event types Waysdrop sends a courier company."),
+            + docstring("The ten event types Waysdrop sends a courier company."),
         )
         self.add(
             "CourierEvent",

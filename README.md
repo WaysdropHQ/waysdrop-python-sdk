@@ -40,7 +40,7 @@ from waysdrop import WaysdropClient
 with WaysdropClient(
     api_key="wsp_staging_...",
     display_currency="NGN",
-    correlation_id="req-123",
+    correlation_id="req-7f3a9c21",  # optional: 8 to 64 letters, digits, _ or -
 ) as client:
     account = client.get_account()
 ```
