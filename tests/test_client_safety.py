@@ -198,6 +198,7 @@ def test_every_call_has_a_time_limit_also_with_a_client_that_has_none(name: str)
 # A call for every place an id goes into a path.
 ID_CALLS: dict[str, Callable[[WaysdropClient, str], object]] = {
     "cancel": lambda c, i: c.cancel_delivery_request(i),
+    "collection link": lambda c, i: c.resend_collection_link(i),
     "delete package": lambda c, i: c.delete_package(i),
     "delivery": lambda c, i: c.get_delivery(i),
     "payment": lambda c, i: c.get_payment_by_external_reference(i),

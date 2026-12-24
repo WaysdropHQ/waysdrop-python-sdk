@@ -7,7 +7,7 @@ import math
 import re
 import sys
 import time
-from typing import Callable, Literal, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Literal, Mapping, Optional, Sequence, Union
 
 if sys.version_info >= (3, 11):
     from typing import TypedDict
@@ -99,6 +99,10 @@ class WebhookSignatureError(Exception):
         super().__init__(_REASON_MESSAGE[reason])
         self.reason = reason
 
+    def __reduce__(self) -> Any:
+        # The default way of pickling an exception would pass the message as `reason`.
+        return type(self), (self.reason,), self.__dict__
+
 
 def is_webhook_signature_error(
     err: object, reason: Optional[WebhookSignatureErrorReason] = None
@@ -116,7 +120,11 @@ class WebhookEventV2(TypedDict):
     time, so keep a default branch when you branch on it. Dedupe on `id`; drop an
     event whose `sequence` is lower than one already applied for the same
     `data["object"]["object"]` + `data["object"]["id"]`. For the Storefront
-    types, narrow it with `is_storefront_webhook_event`."""
+    types, narrow it with `is_storefront_webhook_event`.
+
+    On `order.*`, `subtotal`, `deliveryFee` and `total` are in US dollars, and so is
+    `amount` on `payment.*`; `charge` is the money in the shopper's currency (it can be
+    None or missing on an older order)."""
 
     id: str
     type: str

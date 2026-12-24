@@ -23,6 +23,21 @@
 - **Buy at the agreed price.** `priceOfferId` on the items of `orders.quote` and `orders.create`, when the offer's `canOrder` is true. It is sold at the agreed price or refused (`PRICE_OFFER_UNAVAILABLE`), never at the full price instead. Quote lines and order items have `priceSource` (`LIST`, `OFFER`, `PRICE_OFFER`) and `priceOfferId`.
 - **Webhook `price_offer.updated`**, typed (`StorefrontPriceOfferUpdatedEvent`).
 - New error codes: `PRICE_OFFER_NOT_FOUND`, `PRICE_OFFER_CHANGED`, `PRICE_OFFER_REFUSED`, `PRICE_OFFER_LIMIT`, `PRICE_OFFER_UNAVAILABLE`, `PRICE_OFFER_IN_USE`.
+- **Your orders, without a shopper.** `storefront.orders.list(store_id, updated_since=, limit=, cursor=)`: the orders of a store and its branches placed with any of your API keys, newest first. Use `updated_since` to catch up after your server was down.
+- **Sign a shopper out.** `storefront.shoppers.sign_out(store_id, shopper_token=)` ends the token at once.
+- **How long a sign-in lasts.** A shopper token ends 30 minutes after its last use, at the latest 2 hours after sign-in: `expiresAt` and `sessionEndsAt` on `shoppers.verify` and `shoppers.me`.
+- **Sell from a branch.** Stock rows have `branchProductId` and `branchVariantId`: quote and order with them.
+- **Match payments.** `checkoutId` and `paymentReference` on placed orders, order lists and orders.
+- **Clearer errors.** `WaysdropError` has `errors` (each wrong field of a `VALIDATION_FAILED`), `next_step` and `correlation_id`, and `waysdrop_error_from` takes `correlation_id=`. `COMMON_ERROR_STATUS` lists the codes any `/api/*` call can return, and `DELIVERY_REQUEST_ERROR_STATUS` the two only `create_delivery_request` returns. `STOREFRONT_ERROR_STATUS` has every code a quote, an order, a sign-in or a price offer can answer; `PRICING_UNAVAILABLE` is 503 there, and 422 on deliveries and return quotes.
+- **`create_delivery_request` answers are typed further:** `engine`, `payment` (`DeliveryRequestPayment`) and `quote["total"]`.
+- **Deprecated:** `fx["source"]` of a wallet debit on `create_multi_stop_delivery`. It is still sent; don't use it.
+- Also new on Storefront answers: `closedUntil` on stores and branches, `closedUntil` and `closedUntilLabel` on a quote's `opening`, `lon` on a branch's `location`, `kind` on a quote's offers and progress, and the refund states `DECLINED` and `NEEDS_SUPPORT`. A quote line issue's `reason` is typed as it is sent: `None` when it is not about a price offer.
+- Docs: `STORE_NOT_TRADING` does not stop reads of orders, returns, price offers and `shoppers.me`.
+- **`AsyncWaysdropClient` has every call of `WaysdropClient`**, `create_delivery_request` included, with the same names, arguments, errors and idempotency keys. It also works with `async with`. It had four.
+- **Fix:** `get_exchange_rate` and `convert_currency` send `from`. They sent `from_`, so the API refused every call.
+- **Fix:** `WaysdropError`, `OAuthError` and `WebhookSignatureError` can be pickled, so they survive a queue or another process.
+- **Resend the collection link.** `resend_collection_link(delivery_id)` on both clients sends the pickup contact a new link to confirm the courier's code (`ResendCollectionLinkResponse`); error codes in `COLLECTION_LINK_ERROR_STATUS`.
+- **Fix:** `AsyncWaysdropClient.get_account` and `list_fleet_types` add the client's `display_currency`, as `WaysdropClient` does. They left it out.
 
 ## 2.4.0 (API 3.1.0) - 2026-12-23
 

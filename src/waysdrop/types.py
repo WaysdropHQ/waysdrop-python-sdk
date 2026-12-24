@@ -236,6 +236,39 @@ def is_v2(delivery: DeliveryDetail) -> bool:
     return delivery.get("engine") == "V2"
 
 
+class DeliveryRequestDebit(TypedDict):
+    """What was taken from one wallet."""
+
+    amount: MoneyWire  # what left that wallet, in its own currency
+    covers: MoneyWire  # the part of the charge it paid, in the delivery's currency
+
+
+class DeliveryRequestPackageValue(TypedDict):
+    """With `payPackageValue`: the package value taken with the fee."""
+
+    amount: MoneyWire
+    debits: list[DeliveryRequestDebit]
+
+
+class DeliveryRequestPayment(TypedDict):
+    """Your part of the payment of a `create_delivery_request`. A retry with the same
+    `idempotency_key` can leave out every key but `status`."""
+
+    # PAID also when you owe nothing (RECIPIENT). PENDING: the CHECKOUT is not paid yet.
+    status: Union[Literal["PAID", "PENDING"], str]
+    # How the delivery was paid. A retry leaves it out when you owed nothing.
+    method: NotRequired[Union[Literal["WALLET", "CHECKOUT"], str]]
+    walletChannel: NotRequired[Union[Literal["MERCHANT"], str]]
+    reference: NotRequired[str]  # as in the `payment.*` webhooks
+    due: NotRequired[MoneyWire]  # your part of the delivery fee; 0 when the recipient pays it all
+    debits: NotRequired[list[DeliveryRequestDebit]]
+    packageValue: NotRequired[DeliveryRequestPackageValue]
+
+
+class DeliveryRequestQuote(TypedDict):
+    total: Optional[MoneyWire]  # the whole delivery fee, whoever pays it
+
+
 class CreateDeliveryResponse(TypedDict, total=False):
     id: str
     status: str
@@ -249,10 +282,25 @@ class CreateDeliveryResponse(TypedDict, total=False):
     charge_amount: float
     authorization_url: str
     checkout_url: str
+    # The next three are absent when `externalReference` matched an older delivery.
+    engine: Literal["V2"]
+    payment: DeliveryRequestPayment
+    quote: DeliveryRequestQuote
 
 
 class CancelDeliveryResponse(TypedDict):
     delivery: dict[str, str]
+
+
+CollectionLinkChannel = Literal["SMS", "WHATSAPP", "EMAIL"]
+
+
+class ResendCollectionLinkResponse(TypedDict):
+    """The new link of `resend_collection_link`."""
+
+    # Where the link went. Ignore a channel you do not know.
+    sentTo: list[Union[CollectionLinkChannel, str]]
+    expiresAt: str  # ISO time the new link stops working
 
 
 class MerchantWallet(TypedDict, total=False):
@@ -757,6 +805,7 @@ class DeliveryListItem(TypedDict):
 class WalletDebitFx(TypedDict):
     rateUsdToLocal: Optional[str]
     source: Optional[str]
+    """Deprecated: Waysdrop's own name for where the rate came from. Still sent; don't use it."""
     capturedAt: Optional[str]
 
 

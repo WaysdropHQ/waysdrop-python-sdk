@@ -1,10 +1,70 @@
 import re
-from typing import Any, Literal, Mapping, Optional
+from functools import partial
+from typing import Any, Literal, Mapping, Optional, TypedDict
 
 SECRET_KEY_PATTERN = re.compile(r"^wsp_(live|staging)_[a-f0-9]{64}$")
 PUBLIC_KEY_PATTERN = re.compile(r"^wsp_pub_(live|staging)_[a-f0-9]{64}$")
 
 ApiKeyType = Literal["secret", "public"]
+
+
+class WaysdropFieldError(TypedDict):
+    """One problem of a `VALIDATION_FAILED`, as `WaysdropError.errors` lists them."""
+
+    field: str  # the path from the top of the body, query or URL: `items.0.quantity`
+    message: str  # what the field must be, in English
+
+
+# `details.code` values any `/api/*` call can return, with their HTTP status: the request
+# can't be read, the key is refused, a limit is reached, or Waysdrop is busy.
+# `err.next_step` says what to do about a refused key, a limit, `MAINTENANCE` and `SERVICE_BUSY`.
+COMMON_ERROR_STATUS: dict[str, int] = {
+    # A field is wrong: see `err.errors`.
+    "VALIDATION_FAILED": 400,
+    "API_KEY_MISSING": 401,
+    "API_KEY_WRONG_HEADER": 401,
+    "API_KEY_MALFORMED": 401,
+    "API_KEY_WRONG_TYPE": 401,
+    "API_KEY_INVALID": 401,
+    "API_KEY_WRONG_ENVIRONMENT": 401,
+    "API_KEY_IP_NOT_ALLOWED": 401,
+    "API_BILLING_UNPAID": 402,
+    "API_KEY_INACTIVE": 403,
+    "API_KEY_EXPIRED": 403,
+    "API_KEY_ORIGIN_NOT_ALLOWED": 403,
+    # 401 on a route that takes no public key at all.
+    "API_KEY_PUBLIC_NOT_ALLOWED": 403,
+    "API_KEY_ROUTE_NOT_ALLOWED": 403,
+    "SECRET_KEY_IN_BROWSER": 403,
+    # JSON over 5 MB. Sending it again does not help.
+    "PAYLOAD_TOO_LARGE": 413,
+    # A character set or encoding the API doesn't take. Sending it again does not help.
+    "UNSUPPORTED_MEDIA_TYPE": 415,
+    "QUOTA_EXCEEDED": 429,
+    "RATE_LIMITED": 429,
+    # Maintenance, or read-only for calls that change something. Nothing was done: send it
+    # again after `err.retry_after_seconds`, with the same idempotency key.
+    "MAINTENANCE": 503,
+    # The problem is on our side. Keep the idempotency key and the shopper token, and try again.
+    "SERVICE_BUSY": 503,
+}
+
+# Codes only `create_delivery_request` returns.
+DELIVERY_REQUEST_ERROR_STATUS: dict[str, int] = {
+    "PAYMENT_METHOD_NOT_SUPPORTED": 422,
+    "DELIVERY_TYPE_NOT_SUPPORTED": 422,
+}
+
+
+# Codes `resend_collection_link` returns. COLLECTION_LINK_NOT_NEEDED says why in `err.reason`
+# (FINISHED, NO_LINK_USED or NO_CONTACT). The wait of COLLECTION_LINK_LIMIT is in
+# `err.retry_after_seconds`.
+COLLECTION_LINK_ERROR_STATUS: dict[str, int] = {
+    "DELIVERY_NOT_FOUND": 404,
+    "COLLECTION_NOT_READY": 409,
+    "COLLECTION_LINK_NOT_NEEDED": 409,
+    "COLLECTION_LINK_LIMIT": 429,
+}
 
 
 # `details.code` values the multi-stop routes return (API 3.0.0), with their HTTP
@@ -46,20 +106,36 @@ MULTI_STOP_ERROR_STATUS: dict[str, int] = {
 }
 
 # `details.code` values the Storefront routes (`client.storefront`, API 3.1.0) return, with
-# their HTTP status. Codes shared with MULTI_STOP_ERROR_STATUS have the same status in both.
-# The API adds codes over time: match on these, and fall back on `status_code` for any other.
+# their HTTP status. Codes shared with MULTI_STOP_ERROR_STATUS have the same status in both,
+# except PRICING_UNAVAILABLE: 422 on deliveries, 503 here. A code with a second status says so.
+# Always read the status from the answer (`err.status_code`). The codes any call can return are
+# in COMMON_ERROR_STATUS. The API adds codes over time: match on these, and fall back on
+# `status_code` for any other.
 # Row results of a stock push or a product sync are not errors: read each row's `status`.
-# STORE_NOT_TRADING (a store that is suspended, inactive or switched off) comes back from every
-# catalogue, stock and product-sync call except `catalogue.list_stores`.
+# STORE_NOT_TRADING (a store that is suspended, inactive or switched off) does not stop
+# `catalogue.list_stores`, `shoppers.me`, `shoppers.sign_out`, `orders.get`, `orders.list`,
+# `returns`, or reading price offers.
 STOREFRONT_ERROR_STATUS: dict[str, int] = {
     "CONTACT_REQUIRED": 400,
     "IDEMPOTENCY_KEY_INVALID": 400,
     "IDEMPOTENCY_KEY_REQUIRED": 400,
     "INVALID_CURSOR": 400,
+    # Choose another date or slot. 409 on an order whose slot ends before the store opens.
+    "INVALID_DELIVERY_SLOT": 400,
+    # The variant or the add-ons are not right for the product.
+    "INVALID_OPTIONS": 400,
     "LOGIN_CODE_INVALID": 400,
+    # Take the code (`details["promoCode"]`) out. 409 when it stopped working while the order was placed.
+    "PROMO_INVALID": 400,
     "STOPS_INVALID_INPUT": 400,
     "SHOPPER_TOKEN_INVALID": 401,
     "INSUFFICIENT_FUNDS": 402,
+    # The next four: Waysdrop refuses this account a sign-in on your site. Don't send another code.
+    "ACCOUNT_BANNED": 403,
+    # `details["restorableUntil"]` when the account can still be brought back.
+    "ACCOUNT_CLOSED": 403,
+    "ACCOUNT_UNAVAILABLE": 403,
+    "IDENTITY_BLOCKED": 403,
     "PASSWORD_LOGIN_REQUIRED": 403,
     "PHONE_REQUIRED": 403,
     "STORE_NOT_TRADING": 403,
@@ -69,35 +145,77 @@ STOREFRONT_ERROR_STATUS: dict[str, int] = {
     "PRODUCT_NOT_FOUND": 404,
     "QUOTE_NOT_FOUND": 404,
     "STORE_NOT_FOUND": 404,
+    # A flash deal in the bag has ended, is over the shopper's limit, or has sold out: quote again.
+    "FLASH_ENDED": 409,
+    "FLASH_LIMIT_REACHED": 409,
+    "FLASH_SOLD_OUT": 409,
     "IDEMPOTENCY_KEY_REUSED": 409,
     "IDEMPOTENCY_REQUEST_IN_PROGRESS": 409,
     "IDEMPOTENCY_RESPONSE_UNAVAILABLE": 409,
+    # `details["stores"]` names the short lines and what is left.
     "INSUFFICIENT_STOCK": 409,
+    # The shopper owns or works for this store.
+    "OWN_STORE_PURCHASE": 409,
     "PRICE_OFFER_CHANGED": 409,
     "PRICE_OFFER_IN_USE": 409,
     "PRICE_OFFER_UNAVAILABLE": 409,
+    # An item or variant is not on sale, or has no price, now: quote again without it.
+    "PRODUCT_UNAVAILABLE": 409,
+    # Two of the codes can't be used together.
+    "PROMO_CONFLICT": 409,
     "RETURN_FEE_DUE": 409,
     "RETURN_IN_APP": 409,
     "RETURN_NOT_ELIGIBLE": 409,
     "RETURN_TERMS_CHANGED": 409,
+    # The seller takes no orders now: quote again.
+    "STORE_UNAVAILABLE": 409,
     "TOTAL_CHANGED": 409,
+    # A failed order retried after more than 2 hours: quote again and use a new idempotency key.
+    "CHECKOUT_SESSION_EXPIRED": 410,
     "QUOTE_EXPIRED": 410,
+    # The address was not found in an area we serve: check it, or use another one.
+    "ADDRESS_NOT_FOUND": 422,
+    # We don't serve the country of the address, or the shopper's own when there is none.
+    # Trying again doesn't help.
+    "ADDRESS_OUT_OF_SERVICE_AREA": 422,
     "ADDRESS_PIN_MISMATCH": 422,
     "ADDRESS_REQUIRED": 422,
+    # The items are sold by more than 10 branches: split them into separate orders.
+    "CHECKOUT_STORE_LIMIT": 422,
     "CURRENCY_UNAVAILABLE": 422,
     "DELIVERY_OPTIONS_INVALID": 422,
+    # We can't deliver this bag to this address.
+    "DELIVERY_UNAVAILABLE": 422,
     "ITEM_REQUIRED": 422,
+    # Return quote: an item is too heavy to be sent back with us.
+    "PACKAGE_TOO_HEAVY_FOR_TYPE": 422,
     "PAYMENT_UNAVAILABLE": 422,
+    # Sign-in: we don't text numbers of this country. Let the shopper sign in with an email.
+    "PHONE_COUNTRY_UNAVAILABLE": 422,
     "PICKUP_BRANCH_MISMATCH": 422,
+    # This store's orders can't be collected: use DELIVERY.
+    "PICKUP_UNAVAILABLE": 422,
+    # 409 when it was switched off since the quote.
     "POD_UNAVAILABLE": 422,
     # 409 when the offer has ended or its reply time is over, 400 for a malformed amount, reason or note.
     "PRICE_OFFER_REFUSED": 422,
     "RETURN_URL_NOT_ALLOWED": 422,
+    # Return quote: no road joins the shopper and the store.
+    "ROUTE_UNREACHABLE": 422,
+    # The address is farther than the store delivers.
+    "STORE_OUT_OF_RANGE": 422,
     "LOGIN_RATE_LIMITED": 429,
+    # `details["limit"]` says which limit. Always has a wait, except `TOO_MANY_LIVE`: an open
+    # offer must be answered or withdrawn first.
     "PRICE_OFFER_LIMIT": 429,
     "PROMO_RATE_LIMITED": 429,
     "QUOTE_RATE_LIMITED": 429,
+    # The address could not be looked up: try again.
+    "MAPS_UPSTREAM_UNAVAILABLE": 503,
     "PAYMENT_START_FAILED": 503,
+    # No price or exchange rate right now: try again in a moment. 422 on deliveries and return
+    # quotes, where the route can't be priced.
+    "PRICING_UNAVAILABLE": 503,
 }
 
 # `details.reason` of RECIPIENT_PHONE_REQUIRED.
@@ -114,7 +232,24 @@ def _str_or_none(value: object) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
+def _field_errors(value: object) -> list[WaysdropFieldError]:
+    """`details.errors`, without anything that is not a field and a message. O(n)."""
+    if not isinstance(value, list):
+        return []
+    found: list[WaysdropFieldError] = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        field, message = entry.get("field"), entry.get("message")
+        if isinstance(field, str) and isinstance(message, str):
+            found.append({"field": field, "message": message})
+    return found
+
+
 class WaysdropError(Exception):
+    """A call the API (or something in front of it) refused. Branch on `code`, never on the
+    message; for a code you don't know, go by `status_code`."""
+
     def __init__(
         self,
         message: str,
@@ -124,6 +259,7 @@ class WaysdropError(Exception):
         quota: Optional[dict[str, Any]] = None,
         path: Optional[str] = None,
         retry_after_seconds: Optional[int] = None,
+        correlation_id: Optional[str] = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -136,8 +272,30 @@ class WaysdropError(Exception):
         self.field: Optional[str] = _str_or_none((details or {}).get("field"))
         # details.reason: a finer machine reason, e.g. DROP_CODE_UNREACHABLE or COURIERS_DIFFER.
         self.reason: Optional[str] = _str_or_none((details or {}).get("reason"))
-        # From the Retry-After header, when the API sent it (429, 409 IDEMPOTENCY_REQUEST_IN_PROGRESS).
+        # details.errors: each wrong field of a VALIDATION_FAILED. Empty on any other error, and
+        # when no single field is to blame (a body that is not JSON): the message says what is.
+        self.errors: list[WaysdropFieldError] = _field_errors((details or {}).get("errors"))
+        # details.nextStep: what to do now, for you and your team. Don't show it to shoppers.
+        self.next_step: Optional[str] = _str_or_none((details or {}).get("nextStep"))
+        # The id of this call. Log it, and send it to Waysdrop support.
+        self.correlation_id: Optional[str] = correlation_id
+        # From the Retry-After header, when the API sent it (429, 503 SERVICE_BUSY and
+        # MAINTENANCE, 409 IDEMPOTENCY_REQUEST_IN_PROGRESS).
         self.retry_after_seconds: Optional[int] = retry_after_seconds
+
+    def __reduce__(self) -> Any:
+        # `status_code` is keyword-only, so the default way of pickling an exception can't
+        # rebuild one that crossed a queue or a process (Celery, multiprocessing).
+        rebuild = partial(
+            type(self),
+            status_code=self.status_code,
+            details=self.details,
+            quota=self.quota,
+            path=self.path,
+            retry_after_seconds=self.retry_after_seconds,
+            correlation_id=self.correlation_id,
+        )
+        return rebuild, self.args, self.__dict__
 
 
 class RecipientPhoneRequiredError(WaysdropError):
@@ -159,6 +317,7 @@ class RecipientPhoneRequiredError(WaysdropError):
         quota: Optional[dict[str, Any]] = None,
         path: Optional[str] = None,
         retry_after_seconds: Optional[int] = None,
+        correlation_id: Optional[str] = None,
     ) -> None:
         super().__init__(
             message,
@@ -167,6 +326,7 @@ class RecipientPhoneRequiredError(WaysdropError):
             quota=quota,
             path=path,
             retry_after_seconds=retry_after_seconds,
+            correlation_id=correlation_id,
         )
         self.field = self.field or _DEFAULT_RECIPIENT_PHONE_FIELD
         match = _DROPOFF_INDEX.match(self.field)
@@ -186,9 +346,12 @@ def waysdrop_error_from(
     status_code: int,
     reason_phrase: str = "",
     retry_after: Optional[str] = None,
+    correlation_id: Optional[str] = None,
 ) -> WaysdropError:
     """The error for an API error body: a `RecipientPhoneRequiredError` for that code,
-    else a `WaysdropError`. `retry_after` is the Retry-After header value. O(1)."""
+    else a `WaysdropError`. `retry_after` is the Retry-After header value, and
+    `correlation_id` the X-Correlation-Id header, used when the body has none. O(n) in
+    the number of field errors."""
     body: Mapping[str, Any] = data if isinstance(data, dict) else {}
     message = body.get("message", reason_phrase)
     if not isinstance(message, str):
@@ -202,6 +365,7 @@ def waysdrop_error_from(
         "quota": quota if isinstance(quota, dict) else None,
         "path": _str_or_none(body.get("path")),
         "retry_after_seconds": retry_after_header(retry_after),
+        "correlation_id": _str_or_none(body.get("correlationId")) or correlation_id,
     }
     if (details or {}).get("code") == _RECIPIENT_PHONE_REQUIRED:
         return RecipientPhoneRequiredError(message, **kwargs)
