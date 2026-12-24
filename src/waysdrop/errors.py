@@ -56,6 +56,17 @@ DELIVERY_REQUEST_ERROR_STATUS: dict[str, int] = {
 }
 
 
+# Codes `resend_collection_link` returns. COLLECTION_LINK_NOT_NEEDED says why in `err.reason`
+# (FINISHED, NO_LINK_USED or NO_CONTACT). The wait of COLLECTION_LINK_LIMIT is in
+# `err.details["retryAfterSec"]`.
+COLLECTION_LINK_ERROR_STATUS: dict[str, int] = {
+    "DELIVERY_NOT_FOUND": 404,
+    "COLLECTION_NOT_READY": 409,
+    "COLLECTION_LINK_NOT_NEEDED": 409,
+    "COLLECTION_LINK_LIMIT": 429,
+}
+
+
 # `details.code` values the multi-stop routes return (API 3.0.0), with their HTTP
 # status. The API adds codes over time: match on these, and fall back on
 # `status_code` for any other.

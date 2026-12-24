@@ -150,6 +150,7 @@ pricing = client.get_pricing(
 | `cancel_delivery_request(delivery_id)`                        | `POST /api/request/:id/cancel` | `CancelDeliveryResponse` |
 | `list_deliveries(status=, search=, page=, limit=, currency=)` | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `get_delivery(delivery_id, currency=)`                        | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
+| `resend_collection_link(delivery_id)`                         | `POST /api/deliveries/:id/collection-link` | `ResendCollectionLinkResponse` |
 
 ```python
 created = client.create_delivery_request(
@@ -167,6 +168,8 @@ created = client.create_delivery_request(
     idempotency_key=order.waysdrop_key,  # optional: one per delivery, the same on every retry
 )
 ```
+
+`resend_collection_link` sends the pickup contact a new link to confirm the courier's code (the old one stops working), for a contact who did not get it: 1 a minute and 5 a day per pickup. It raises `COLLECTION_NOT_READY` before a courier takes the delivery (the link then goes out by itself), `COLLECTION_LINK_NOT_NEEDED` (`err.reason`: `FINISHED`, `NO_LINK_USED` or `NO_CONTACT`) and `COLLECTION_LINK_LIMIT` (wait `err.details["retryAfterSec"]` seconds); `COLLECTION_LINK_ERROR_STATUS` has each status.
 
 ### Multi-stop deliveries
 

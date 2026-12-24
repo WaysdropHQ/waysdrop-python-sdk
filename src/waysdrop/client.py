@@ -23,6 +23,7 @@ from waysdrop.types import (
     ExchangeRateResponse,
     CancelDeliveryResponse,
     CreateDeliveryResponse,
+    ResendCollectionLinkResponse,
     ListDeliveriesResponse,
     ConvertCurrencyResponse,
     PaymentCheckoutResponse,
@@ -107,6 +108,11 @@ def _create_delivery_request(
 
 def _cancel_delivery_request(delivery_id: str, display_currency: Optional[str]) -> _Call:
     return _post(f"/api/request/{path_id(delivery_id, 'delivery_id')}/cancel", {}, display_currency)
+
+
+def _resend_collection_link(delivery_id: str) -> _Call:
+    # No body and no currency: the answer has no money.
+    return _Call("POST", f"/api/deliveries/{path_id(delivery_id, 'delivery_id')}/collection-link")
 
 
 def _priced_post(
@@ -285,6 +291,15 @@ class WaysdropClient(_ClientBase):
 
     def cancel_delivery_request(self, delivery_id: str) -> CancelDeliveryResponse:
         return cast(CancelDeliveryResponse, self._send(_cancel_delivery_request(delivery_id, self._display_currency)))
+
+    def resend_collection_link(self, delivery_id: str) -> ResendCollectionLinkResponse:
+        """Send the pickup contact a new link to confirm the courier's code; the old link stops
+        working. 1 a minute and 5 a day per pickup.
+
+        Raises `WaysdropError` with `COLLECTION_NOT_READY` (no courier yet: the link is sent by
+        itself once one takes the delivery), `COLLECTION_LINK_NOT_NEEDED` (see `err.reason`) or
+        `COLLECTION_LINK_LIMIT` (wait `err.details["retryAfterSec"]` seconds). Secret key only."""
+        return cast(ResendCollectionLinkResponse, self._send(_resend_collection_link(delivery_id)))
 
     def create_or_update_package(
         self, body: CreatePackageBody | EditPackageBody, *, currency: str | None = None
@@ -489,6 +504,10 @@ class AsyncWaysdropClient(_ClientBase):
         return cast(
             CancelDeliveryResponse, await self._send(_cancel_delivery_request(delivery_id, self._display_currency))
         )
+
+    async def resend_collection_link(self, delivery_id: str) -> ResendCollectionLinkResponse:
+        """Async `WaysdropClient.resend_collection_link`."""
+        return cast(ResendCollectionLinkResponse, await self._send(_resend_collection_link(delivery_id)))
 
     async def create_or_update_package(
         self, body: CreatePackageBody | EditPackageBody, *, currency: str | None = None

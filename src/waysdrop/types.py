@@ -292,6 +292,17 @@ class CancelDeliveryResponse(TypedDict):
     delivery: dict[str, str]
 
 
+CollectionLinkChannel = Literal["SMS", "WHATSAPP", "EMAIL"]
+
+
+class ResendCollectionLinkResponse(TypedDict):
+    """The new link of `resend_collection_link`."""
+
+    # Where the link went. Ignore a channel you do not know.
+    sentTo: list[Union[CollectionLinkChannel, str]]
+    expiresAt: str  # ISO time the new link stops working
+
+
 class MerchantWallet(TypedDict, total=False):
     id: str
     currencyCode: str

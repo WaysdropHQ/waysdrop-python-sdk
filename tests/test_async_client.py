@@ -28,6 +28,7 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "get_pricing": lambda c: c.get_pricing({"x": 1}, currency="GHS"),
     "create_delivery_request": lambda c: c.create_delivery_request({"x": 1}, currency="GHS", idempotency_key="k"),
     "cancel_delivery_request": lambda c: c.cancel_delivery_request("d/1"),
+    "resend_collection_link": lambda c: c.resend_collection_link("d/1"),
     "create_or_update_package": lambda c: c.create_or_update_package({"packageId": "p"}, currency="GHS"),
     "delete_package": lambda c: c.delete_package("p 1"),
     "list_packages": lambda c: c.list_packages(currency="GHS"),
@@ -171,6 +172,7 @@ def test_a_bad_id_or_key_is_refused_by_the_async_client_before_sending() -> None
         for bad in ("", ".", ".."):
             for call in (
                 client.cancel_delivery_request,
+                client.resend_collection_link,
                 client.delete_package,
                 client.get_delivery,
                 client.get_payment_by_external_reference,

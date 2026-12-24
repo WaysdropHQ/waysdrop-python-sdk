@@ -22,6 +22,8 @@ from waysdrop.types import (
     ExchangeRateResponse,
     ListDeliveriesResponse,
     CancelDeliveryResponse,
+    CollectionLinkChannel,
+    ResendCollectionLinkResponse,
     CreateDeliveryResponse,
     DeliveryRequestDebit,
     DeliveryRequestPackageValue,
@@ -77,6 +79,7 @@ from waysdrop.types import (
 from waysdrop.client import AsyncWaysdropClient, WaysdropClient
 from waysdrop.errors import (
     COMMON_ERROR_STATUS,
+    COLLECTION_LINK_ERROR_STATUS,
     DELIVERY_REQUEST_ERROR_STATUS,
     DROP_CODE_UNREACHABLE,
     MULTI_STOP_ERROR_STATUS,
@@ -277,6 +280,7 @@ __all__ = [
     "WaysdropError",
     "WaysdropFieldError",
     "COMMON_ERROR_STATUS",
+    "COLLECTION_LINK_ERROR_STATUS",
     "DELIVERY_REQUEST_ERROR_STATUS",
     "RecipientPhoneRequiredError",
     "MULTI_STOP_ERROR_STATUS",
@@ -306,6 +310,8 @@ __all__ = [
     "WEBHOOK_V2_SIGNATURE_HEADER",
     "AccountSummary",
     "CancelDeliveryResponse",
+    "CollectionLinkChannel",
+    "ResendCollectionLinkResponse",
     "CityLocation",
     "ConvertCurrencyResponse",
     "CountryLocation",
