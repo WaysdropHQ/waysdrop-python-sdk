@@ -410,11 +410,13 @@ class SyncCourierMethods:
 
         A failed drop-off adds a `RETURN` stop: take the goods back. A failed pickup skips the drop-offs that needed it, and ends the job (`CANCELLED`) when nothing is left. A return can't fail: contact support.
 
-        **Pay for a failed pickup.** The trip can still earn pay. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips. While they check, `tripPay` is null and `tripPayReview` is:
+        **Pay for a failed stop.** The trip can still earn pay: to a failed pickup, and to a failed drop-off and back. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips to a pickup. While they check, `tripPay` is null and `tripPayReview` is:
         ```
         { "status": "UNDER_REVIEW", "amount": { "amountMinor": "50000", "currency": "NGN" } }
         ```
-        You see it in this answer when the pickup fails at once, and always on the stop in `get_job`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the pickup.
+        You see it in this answer when the stop fails at once, and always on the stop in `get_job`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the stop, both on arriving and when it failed.
+
+        A failed drop-off that waits still adds its `RETURN` stop at once: take the goods back as usual. Until staff approve, the job's `pay` leaves out the whole trip to that drop-off and back. A job that ends first is paid without it, and an approval pays it on its own.
 
         **Permission:** `jobs:run`.
 
@@ -438,7 +440,7 @@ class SyncCourierMethods:
     ) -> JobProgress:
         """Make a practice job.
 
-        Makes a request that two invented riders can take. It rings nobody and moves no money. Next: `list_job_requests`.
+        Makes a request that the two invented riders can take, and your own practice riders who are ready (see Riders in practice). It rings nobody and moves no money. Next: `list_job_requests`.
 
         50 a day. Practice jobs are deleted after 7 days.
 
@@ -562,12 +564,12 @@ class SyncCourierMethods:
     ) -> Rider:
         """One rider.
 
-        By rider id, or by `invitationId` while nobody has accepted.
+        By rider id, or by `invitationId`: before they accept you get the open invitation, after it the rider, with their `id`.
 
         **Permission:** `riders:manage`.
 
         Args:
-            rider_id: The rider's `id`, or the `invitationId` of an open invitation.
+            rider_id: The rider's `id`, or the `invitationId`. To read a rider, the `invitationId` also works after they accept; to withdraw, only while the invitation is open.
 
         Raises:
             CourierError: Codes to handle: `RIDER_NOT_FOUND`.
@@ -591,7 +593,7 @@ class SyncCourierMethods:
         **Permission:** `riders:manage`.
 
         Args:
-            rider_id: The rider's `id`, or the `invitationId` of an open invitation.
+            rider_id: The rider's `id`, or the `invitationId`. To read a rider, the `invitationId` also works after they accept; to withdraw, only while the invitation is open.
             body: What changes. A dict with the API's field names: see `UpdateRiderRequest`.
 
         Raises:
@@ -615,7 +617,7 @@ class SyncCourierMethods:
         **Permission:** `riders:manage`.
 
         Args:
-            rider_id: The rider's `id`, or the `invitationId` of an open invitation.
+            rider_id: The rider's `id`, or the `invitationId`. To read a rider, the `invitationId` also works after they accept; to withdraw, only while the invitation is open.
 
         Raises:
             CourierError: Codes to handle: `RIDER_HAS_ACTIVE_JOB`, `RIDER_IS_OWNER`, `RIDER_NOT_FOUND`.
@@ -1163,11 +1165,13 @@ class AsyncCourierMethods:
 
         A failed drop-off adds a `RETURN` stop: take the goods back. A failed pickup skips the drop-offs that needed it, and ends the job (`CANCELLED`) when nothing is left. A return can't fail: contact support.
 
-        **Pay for a failed pickup.** The trip can still earn pay. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips. While they check, `tripPay` is null and `tripPayReview` is:
+        **Pay for a failed stop.** The trip can still earn pay: to a failed pickup, and to a failed drop-off and back. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips to a pickup. While they check, `tripPay` is null and `tripPayReview` is:
         ```
         { "status": "UNDER_REVIEW", "amount": { "amountMinor": "50000", "currency": "NGN" } }
         ```
-        You see it in this answer when the pickup fails at once, and always on the stop in `get_job`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the pickup.
+        You see it in this answer when the stop fails at once, and always on the stop in `get_job`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the stop, both on arriving and when it failed.
+
+        A failed drop-off that waits still adds its `RETURN` stop at once: take the goods back as usual. Until staff approve, the job's `pay` leaves out the whole trip to that drop-off and back. A job that ends first is paid without it, and an approval pays it on its own.
 
         **Permission:** `jobs:run`.
 
@@ -1190,7 +1194,7 @@ class AsyncCourierMethods:
     ) -> JobProgress:
         """Make a practice job.
 
-        Makes a request that two invented riders can take. It rings nobody and moves no money. Next: `list_job_requests`.
+        Makes a request that the two invented riders can take, and your own practice riders who are ready (see Riders in practice). It rings nobody and moves no money. Next: `list_job_requests`.
 
         50 a day. Practice jobs are deleted after 7 days.
 
@@ -1309,12 +1313,12 @@ class AsyncCourierMethods:
     ) -> Rider:
         """One rider.
 
-        By rider id, or by `invitationId` while nobody has accepted.
+        By rider id, or by `invitationId`: before they accept you get the open invitation, after it the rider, with their `id`.
 
         **Permission:** `riders:manage`.
 
         Args:
-            rider_id: The rider's `id`, or the `invitationId` of an open invitation.
+            rider_id: The rider's `id`, or the `invitationId`. To read a rider, the `invitationId` also works after they accept; to withdraw, only while the invitation is open.
 
         Raises:
             CourierError: Codes to handle: `RIDER_NOT_FOUND`.
@@ -1337,7 +1341,7 @@ class AsyncCourierMethods:
         **Permission:** `riders:manage`.
 
         Args:
-            rider_id: The rider's `id`, or the `invitationId` of an open invitation.
+            rider_id: The rider's `id`, or the `invitationId`. To read a rider, the `invitationId` also works after they accept; to withdraw, only while the invitation is open.
             body: What changes. A dict with the API's field names: see `UpdateRiderRequest`.
 
         Raises:
@@ -1360,7 +1364,7 @@ class AsyncCourierMethods:
         **Permission:** `riders:manage`.
 
         Args:
-            rider_id: The rider's `id`, or the `invitationId` of an open invitation.
+            rider_id: The rider's `id`, or the `invitationId`. To read a rider, the `invitationId` also works after they accept; to withdraw, only while the invitation is open.
 
         Raises:
             CourierError: Codes to handle: `RIDER_HAS_ACTIVE_JOB`, `RIDER_IS_OWNER`, `RIDER_NOT_FOUND`.
