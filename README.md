@@ -45,7 +45,22 @@ with WaysdropClient(
     account = client.get_account()
 ```
 
-Async variant: `AsyncWaysdropClient` (currently exposes `get_account`, `list_fleet_types`, `quote_multi_stop_delivery` and `create_multi_stop_delivery`; extend as needed or use sync client for full coverage).
+`AsyncWaysdropClient` has the same calls, with the same arguments and errors, awaited. Unlike the sync client, its `get_account` and `list_fleet_types` never add `display_currency` to the query.
+
+```python
+import asyncio
+
+from waysdrop import AsyncWaysdropClient
+
+
+async def main() -> None:
+    async with AsyncWaysdropClient(api_key="wsp_staging_...") as client:
+        deliveries = await client.list_deliveries(limit=5)
+        print(deliveries["meta"]["total"])
+
+
+asyncio.run(main())
+```
 
 Errors raise `WaysdropError` with `status_code`, `message`, `details`, `quota`, `code`, `field`, `reason` and `retry_after_seconds`. `RECIPIENT_PHONE_REQUIRED` raises the subclass `RecipientPhoneRequiredError`.
 

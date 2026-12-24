@@ -33,7 +33,9 @@
 - **Deprecated:** `fx["source"]` of a wallet debit on `create_multi_stop_delivery`. It is still sent; don't use it.
 - Also new on Storefront answers: `closedUntil` on stores and branches, `closedUntil` and `closedUntilLabel` on a quote's `opening`, `lon` on a branch's `location`, `kind` on a quote's offers and progress, and the refund states `DECLINED` and `NEEDS_SUPPORT`. A quote line issue's `reason` is typed as it is sent: `None` when it is not about a price offer.
 - Docs: `STORE_NOT_TRADING` does not stop reads of orders, returns, price offers and `shoppers.me`.
-- **Fix:** a `WaysdropError` can be pickled, so it survives a queue or another process.
+- **`AsyncWaysdropClient` has every call of `WaysdropClient`**, `create_delivery_request` included, with the same names, arguments, errors and idempotency keys. It also works with `async with`. It had four.
+- **Fix:** `get_exchange_rate` and `convert_currency` send `from`. They sent `from_`, so the API refused every call.
+- **Fix:** `WaysdropError`, `OAuthError` and `WebhookSignatureError` can be pickled, so they survive a queue or another process.
 
 ## 2.4.0 (API 3.1.0) - 2026-12-23
 
