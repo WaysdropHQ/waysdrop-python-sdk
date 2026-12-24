@@ -1,4 +1,5 @@
 import json
+import pickle
 from pathlib import Path
 
 import httpx
@@ -6,7 +7,8 @@ import pytest
 
 from waysdrop import WaysdropClient
 from waysdrop.errors import WaysdropError, infer_base_url, infer_key_type, validate_api_key
-from waysdrop.webhooks import parse_webhook, verify_signature
+from waysdrop.oauth import OAuthError
+from waysdrop.webhooks import WebhookSignatureError, parse_webhook, verify_signature
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SIGNATURE = json.loads((FIXTURES / "signature.json").read_text())
@@ -58,3 +60,19 @@ def test_exchange_rate_and_convert_name_the_currencies_from_and_to():
     client.get_exchange_rate("NGN", "USD")
     client.convert_currency(10.5, "NGN", "USD")
     assert queries == [{"from": "NGN", "to": "USD"}, {"amount": "10.5", "from": "NGN", "to": "USD"}]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OAuthError(400, error="invalid_grant", error_description="The code has expired."),
+        OAuthError(502, message="The answer is not from the Waysdrop API."),
+        OAuthError(500),
+        WebhookSignatureError("SIGNATURE_MISMATCH"),
+    ],
+    ids=["oauth error", "oauth message", "oauth bare", "webhook signature"],
+)
+def test_the_other_errors_survive_pickling(error: Exception) -> None:
+    copy = pickle.loads(pickle.dumps(error))
+    assert type(copy) is type(error)
+    assert (str(copy), copy.args, vars(copy)) == (str(error), error.args, vars(error))

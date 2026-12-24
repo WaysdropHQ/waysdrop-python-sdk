@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+from functools import partial
+from typing import Any
 
 CLIENT_ID_PATTERN = re.compile(r"^wdo_(live|staging)_[a-f0-9]{32}$")
 
@@ -18,6 +20,13 @@ class OAuthError(Exception):
         self.status_code = status_code
         self.error = error
         self.error_description = error_description
+
+    def __reduce__(self) -> Any:
+        # The default way of pickling an exception would pass the message as `status_code`.
+        rebuild = partial(
+            type(self), error=self.error, error_description=self.error_description, message=self.args[0]
+        )
+        return rebuild, (self.status_code,), self.__dict__
 
 
 def infer_oauth_issuer(client_id: str) -> str:

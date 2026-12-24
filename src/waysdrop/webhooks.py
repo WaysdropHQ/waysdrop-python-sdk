@@ -7,7 +7,7 @@ import math
 import re
 import sys
 import time
-from typing import Callable, Literal, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Literal, Mapping, Optional, Sequence, Union
 
 if sys.version_info >= (3, 11):
     from typing import TypedDict
@@ -98,6 +98,10 @@ class WebhookSignatureError(Exception):
     def __init__(self, reason: WebhookSignatureErrorReason) -> None:
         super().__init__(_REASON_MESSAGE[reason])
         self.reason = reason
+
+    def __reduce__(self) -> Any:
+        # The default way of pickling an exception would pass the message as `reason`.
+        return type(self), (self.reason,), self.__dict__
 
 
 def is_webhook_signature_error(
