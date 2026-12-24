@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import quote
-
 from typing import Any, Mapping, Optional, cast
 
 import httpx
@@ -33,6 +31,7 @@ from waysdrop.types import (
     MultiStopDeliveryResult,
     CreateMultiStopDelivery,
 )
+from waysdrop._address import check_address, path_id
 from waysdrop._answer import read_answer, time_limit
 from waysdrop._secret import Secret
 from waysdrop.errors import WaysdropError, infer_base_url, retry_after_header, validate_api_key, waysdrop_error_from
@@ -64,7 +63,7 @@ class WaysdropClient:
         validate_api_key(api_key)
         # Wrapped, so printing or dumping the client never shows the key.
         self._api_key = Secret(api_key)
-        self._base_url = (base_url or infer_base_url(api_key)).rstrip("/")
+        self._base_url = check_address(base_url or infer_base_url(api_key), "base_url")
         self._timeout = timeout
         self._display_currency = display_currency
         self._correlation_id = correlation_id
@@ -118,7 +117,7 @@ class WaysdropClient:
         )
 
     def cancel_delivery_request(self, delivery_id: str) -> CancelDeliveryResponse:
-        return cast(CancelDeliveryResponse, self._post(f"/api/request/{delivery_id}/cancel", {}))
+        return cast(CancelDeliveryResponse, self._post(f"/api/request/{path_id(delivery_id, 'delivery_id')}/cancel", {}))
 
     def create_or_update_package(
         self, body: CreatePackageBody | EditPackageBody, *, currency: str | None = None
@@ -130,7 +129,7 @@ class WaysdropClient:
         )
 
     def delete_package(self, package_id: str) -> None:
-        self._request("DELETE", f"/api/package/{package_id}")
+        self._request("DELETE", f"/api/package/{path_id(package_id, 'package_id')}")
 
     def list_packages(self, *, currency: str | None = None) -> list[DeliveryPackage]:
         return cast(list[DeliveryPackage], self._get("/api/packages", currency=currency))
@@ -174,7 +173,7 @@ class WaysdropClient:
         )
 
     def get_delivery(self, delivery_id: str, *, currency: str | None = None) -> DeliveryDetail:
-        return cast(DeliveryDetail, self._get(f"/api/deliveries/{quote(delivery_id, safe='')}", currency=currency))
+        return cast(DeliveryDetail, self._get(f"/api/deliveries/{path_id(delivery_id, 'delivery_id')}", currency=currency))
 
     def quote_multi_stop_delivery(self, body: DeliveryStopsRequest) -> MultiStopQuote:
         """Price up to 10 pickups and 20 drop-offs as one delivery (`POST /api/deliveries/quote`).
@@ -203,7 +202,7 @@ class WaysdropClient:
     def get_payment_by_external_reference(
         self, external_reference: str
     ) -> PaymentByExternalReferenceResponse:
-        encoded = quote(external_reference, safe="")
+        encoded = path_id(external_reference, "external_reference")
         return cast(
             PaymentByExternalReferenceResponse,
             self._get(f"/api/payments/by-external-reference/{encoded}"),
@@ -315,7 +314,7 @@ class AsyncWaysdropClient:
         validate_api_key(api_key)
         # Wrapped, so printing or dumping the client never shows the key.
         self._api_key = Secret(api_key)
-        self._base_url = (base_url or infer_base_url(api_key)).rstrip("/")
+        self._base_url = check_address(base_url or infer_base_url(api_key), "base_url")
         self._timeout = timeout
         self._display_currency = display_currency
         self._correlation_id = correlation_id

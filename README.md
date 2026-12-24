@@ -582,6 +582,8 @@ from flask import Flask, request
 from waysdrop.courier import WebhookSignatureError, construct_courier_event
 
 app = Flask(__name__)
+# Anyone can post here, and the body is read before the signature is checked.
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
 
 
 @app.post("/webhooks/waysdrop")

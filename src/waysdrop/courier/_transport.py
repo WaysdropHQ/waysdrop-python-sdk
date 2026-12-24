@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from waysdrop._address import parse_address
 from waysdrop._answer import read_answer
 from waysdrop._secret import Secret
 from waysdrop.client import _check_idempotency_key
@@ -65,12 +66,8 @@ def check_base_url(text: str) -> str:
     wrong = "base_url must be a full address, such as https://api.example.com"
     if not isinstance(text, str) or not _PRINTABLE.fullmatch(text):
         raise ValueError(wrong)
-    try:
-        # The parser that sends the call also checks it, so they can't disagree.
-        url = httpx.URL(text)
-    except httpx.InvalidURL:
-        raise ValueError(wrong) from None
-    if not url.host:
+    url = parse_address(text)
+    if url is None:
         raise ValueError(wrong)
     if not (url.scheme == "https" or (url.scheme == "http" and url.host in _THIS_COMPUTER)):
         raise ValueError("base_url must start with https://")

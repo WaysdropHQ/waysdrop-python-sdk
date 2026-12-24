@@ -16,6 +16,7 @@ import pytest
 from courier_stub import Reply, Stub, ok
 
 from waysdrop import AsyncWaysdropClient, WaysdropClient, WaysdropError
+from waysdrop.courier import CourierClient
 from waysdrop.errors import infer_key_type, validate_api_key
 from waysdrop.oauth import OAuthClient, OAuthError
 
@@ -192,3 +193,60 @@ def test_every_call_has_a_time_limit_also_with_a_client_that_has_none(name: str)
     for own_limit, expected in ((None, 30.0), (7.0, 7.0)):
         call("https://api.example.com", client=httpx.Client(transport=transport, timeout=own_limit))
         assert seen[-1] == dict.fromkeys(("connect", "read", "write", "pool"), expected)
+
+
+# A call for every place an id goes into a path.
+ID_CALLS: dict[str, Callable[[WaysdropClient, str], object]] = {
+    "cancel": lambda c, i: c.cancel_delivery_request(i),
+    "delete package": lambda c, i: c.delete_package(i),
+    "delivery": lambda c, i: c.get_delivery(i),
+    "payment": lambda c, i: c.get_payment_by_external_reference(i),
+    "store": lambda c, i: c.storefront.catalogue.get_store(i),
+    "product": lambda c, i: c.storefront.catalogue.get_product("s", i),
+    "stock": lambda c, i: c.storefront.stock.list("s", i),
+    "order": lambda c, i: c.storefront.orders.get("s", i),
+    "return": lambda c, i: c.storefront.returns.get("s", i, shopper_token="t"),
+    "offer": lambda c, i: c.storefront.price_offers.get("s", i, shopper_token="t"),
+    "accept offer": lambda c, i: c.storefront.price_offers.accept("s", i, shopper_token="t", idempotency_key="k"),
+}
+
+
+@pytest.mark.parametrize("name", ID_CALLS)
+def test_an_id_cannot_reach_another_route(name: str) -> None:
+    with Stub(lambda _r, _i: ok({})) as stub:
+        client = merchant(stub.base_url)
+        for bad in ("", ".", ".."):
+            with pytest.raises(ValueError, match="can't be empty"):
+                ID_CALLS[name](client, bad)
+        assert stub.requests == []
+        # A slash, `?` or `#` stays inside the one segment.
+        ID_CALLS[name](client, "../x?y#z")
+        assert "..%2Fx%3Fy%23z" in stub.requests[0].path
+
+
+BAD_ADDRESSES = (
+    "not a url",
+    "api.waysdrop.com",
+    "http://",
+    "ftp://example.com",
+    "https://[PRIVATE",
+    "https://example.com:99999",
+    "https://exa mple.com",
+    "https://example.com\n",
+    "https://example.com?PRIVATE=1",
+    "https://example.com#PRIVATE",
+)
+
+
+@pytest.mark.parametrize("address", BAD_ADDRESSES)
+def test_a_bad_address_is_an_error_when_the_client_is_made(address: str) -> None:
+    makers: tuple[Callable[[], object], ...] = (
+        lambda: WaysdropClient(KEY, base_url=address),
+        lambda: AsyncWaysdropClient(KEY, base_url=address),
+        lambda: OAuthClient(CLIENT_ID, "https://example.com/callback", issuer=address),
+        lambda: CourierClient("wsc_test_abc", base_url=address),
+    )
+    for make in makers:
+        with pytest.raises(ValueError) as caught:
+            make()
+        assert "PRIVATE" not in str(caught.value)

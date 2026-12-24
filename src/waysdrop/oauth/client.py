@@ -4,6 +4,7 @@ from typing import Any, Sequence, cast
 
 import httpx
 
+from waysdrop._address import check_address
 from waysdrop._answer import read_answer, time_limit
 from waysdrop._secret import Secret, check_header_token
 from waysdrop.oauth.authorize import build_authorize_url
@@ -32,7 +33,7 @@ class OAuthClient:
         # Wrapped, so printing or dumping the client never shows the secret.
         self._client_secret = Secret(client_secret) if client_secret else None
         self._redirect_uri = redirect_uri
-        self._issuer = (issuer or infer_oauth_issuer(client_id)).rstrip("/")
+        self._issuer = check_address(issuer or infer_oauth_issuer(client_id), "issuer")
         self._timeout = timeout
         self._client = client or httpx.Client(timeout=timeout)
         self._discovery: DiscoveryDocument | None = None

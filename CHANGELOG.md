@@ -14,7 +14,9 @@
     - Redirects are never followed, also with your own `httpx` client that follows them: the key, client secret and tokens stay with Waysdrop. A 3xx raises `WaysdropError` or `OAuthError` with its status. `OAuthClient` used to return `{}` for one.
     - An answer that is not JSON (a proxy's HTML page) raises `WaysdropError` or `OAuthError` with the status, not a `JSONDecodeError`. `get_discovery` now raises `OAuthError`, not `httpx.HTTPStatusError`.
     - Printing, `vars()` and logging no longer show the API key or the client secret. A client that holds one can't be pickled.
-    - A key, client secret, access token or shopper token with a space or line break raises `ValueError` before anything is sent. Before, the HTTP library put it in its error message. A key with a trailing line break was accepted.
+    - A key, client secret, access token or shopper token with a space or line break raises `ValueError` before anything is sent.
+    - An id in a path is encoded. An empty id, `.` or `..` raises `ValueError`; before, `cancel_delivery_request` and `delete_package` sent ids as they were, so one with `/` or `..` reached another route with your key.
+    - A `base_url` or `issuer` that is not a full `http` or `https` address raises `ValueError` when the client is made, not on the first call. Before, the HTTP library put it in its error message. A key with a trailing line break was accepted.
     - Every call has a time limit (`timeout`), also with your own `httpx` client that has none.
 - The package now has `py.typed`, so mypy and other type checkers read its type hints.
 - **Price offers in the Storefront API.** `storefront.price_offers`: `bounds`, `make`, `list`, `get`, `accept`, `counter`, `decline`, `withdraw`, on both clients. A signed-in shopper offers your store a lower price on a product whose `takesPriceOffers` is true. Every call takes `shopper_token`; those that change something also take `idempotency_key` and need a phone sign-in. Your store answers in Waysdrop.
