@@ -86,6 +86,9 @@ __all__ = [
     "PhotoFallbackReason",
     "PickupCode",
     "PickupTiming",
+    "PingEvent",
+    "PingEventData",
+    "PingEventObject",
     "PlayPracticeEventRequest",
     "PracticeEvent",
     "PracticeEventList",
@@ -166,7 +169,7 @@ COURIER_ERRORS: Final[Dict[CourierErrorCode, CourierErrorInfo]] = {
     "API_KEY_WRONG_TYPE": CourierErrorInfo(401, "This is a merchant key (`wsp_`).", "Make a courier key on the courier website."),
     "CODE_INVALID": CourierErrorInfo(422, "The code is missing or wrong.", "Ask the receiver again. `details.attemptsLeft` tries are left (null when no code was sent)."),
     "CODE_LOCKED": CourierErrorInfo(423, "Too many wrong codes for this stop.", "Wait `details.retryAfterSeconds` seconds, then ask the receiver for their newest code."),
-    "CODE_UNAVAILABLE": CourierErrorInfo(503, "The receiver had no working code, so a new one was just sent.", "Ask the receiver for the new code and send it."),
+    "CODE_UNAVAILABLE": CourierErrorInfo(409, "The receiver had no working code, so a new one was just sent.", "Ask the receiver for the new code and send it. Don't send the same code again."),
     "COLLECTION_CONFIRM_REQUIRED": CourierErrorInfo(409, "This pickup is finished by the sender confirming the rider's code, not by this call.", "Show the code from `getPickupCode`, or send `photoFallback` if nobody can confirm."),
     "COMPANY_NOT_ACTIVE": CourierErrorInfo(403, "The company is paused, suspended, closed or, for a live key, no longer verified.", "The owner must contact Waysdrop support."),
     "IDEMPOTENCY_KEY_INVALID": CourierErrorInfo(400, "The `Idempotency-Key` has a wrong format.", "Use 1 to 255 letters, digits, `_`, `.`, `:` or `-`. A UUID is best."),
@@ -195,7 +198,7 @@ COURIER_ERRORS: Final[Dict[CourierErrorCode, CourierErrorInfo]] = {
     "RIDER_NOT_ELIGIBLE": CourierErrorInfo(422, "This rider cannot take the job or vehicle.", "See `details.reason` (`RiderIneligibleReason`) and fix it, or choose another rider."),
     "RIDER_NOT_FOUND": CourierErrorInfo(404, "No rider of yours has this id.", "Use an `id` from `listRiders`. An invited rider has none until they accept."),
     "SECRET_KEY_IN_BROWSER": CourierErrorInfo(403, "The call came from a web page, where anyone can copy the key.", "Call from your server, and replace this key."),
-    "SERVICE_BUSY": CourierErrorInfo(503, "We cannot check limits right now, so we do not take changes. Reads still work.", "Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done."),
+    "SERVICE_BUSY": CourierErrorInfo(503, "We cannot take this change right now. Reads still work.", "Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done."),
     "STOPS_INVALID_INPUT": CourierErrorInfo(400, "A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup.", "Fix the field in `details.field`."),
     "STOP_NOT_FOUND": CourierErrorInfo(404, "No such stop, or this rider does not have its job.", "Read the job: check `riderId` and the stop ids."),
     "STOP_OUT_OF_ORDER": CourierErrorInfo(409, "Another stop comes first.", "Work on the job's `nextStopId`."),
@@ -857,7 +860,7 @@ PracticeEvent = Literal["sender_confirms_pickup", "receiver_pays", "customer_pay
 - `sender_confirms_pickup`: the sender confirms the rider's code, once the rider has arrived
 - `receiver_pays`: the receiver pays, in a `pay_on_delivery` job, once the goods are collected. No webhook: `collect.status` on the job turns `PAID`
 - `customer_pays`: the customer pays, in a `price_offer` job you accepted. The job is then yours, unless that rider has another running job by now
-- `customer_misses_payment`: the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`)
+- `customer_misses_payment`: the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`). When none of your other riders can take it, `job.request_closed` comes when the request ends: wait, or play `request_expires` or `another_courier_accepts`
 - `customer_changes_address`: a drop-off the rider has not arrived at yet moves, on a job you have
 - `customer_cancels`: the customer cancels. On a request you get `job.request_closed`; on your job `job.cancelled`, and only until the goods are collected
 - `another_courier_accepts`: someone else takes the request. Not while the customer is paying
@@ -1074,7 +1077,7 @@ class JobChangedEventObject(TypedDict):
     riderId: Optional[str]
     """The rider who has the job. Null for a request, or while the job rests at a sorting centre, between two riders."""
     changes: List[Union[Literal["STATUS", "STOPS", "PAY", "EXPIRES_AT", "PAYMENT_MISSED", "TRIP_PAY_REVIEW"], str]]
-    """What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. STATUS and STOPS of one collection can come as two events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over."""
+    """What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over."""
     expiresAt: Optional[str]
     """Answer the request before this. Null for a job."""
     stops: List[JobChangedEventObjectStop]
@@ -1093,7 +1096,7 @@ class JobChangedEventData(TypedDict):
 class JobChangedEvent(TypedDict):
     """`job.changed`: The state, stops or pay of your job changed, or a request got more time or opened again.
 
-    Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). One collection sends several events, with STATUS and with STOPS, in no promised order: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now.
+    Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
     """
 
     id: str
@@ -1303,7 +1306,43 @@ class VehicleUpdatedEvent(TypedDict):
     data: VehicleUpdatedEventData
 
 
-CourierEventType = Literal["job.requested", "job.request_closed", "job.assigned", "job.unassigned", "job.changed", "job.cancelled", "job.completed", "rider.updated", "vehicle.updated"]
+class PingEventObject(TypedDict):
+    object: Literal["ping"]
+    id: str
+    message: str
+
+
+class PingEventData(TypedDict):
+    object: PingEventObject
+    """The job, rider or vehicle, as it is after the change."""
+    previous: NotRequired[Dict[str, Any]]
+    """Only the changed fields, when known."""
+
+
+class PingEvent(TypedDict):
+    """`ping`: A test event.
+
+    Sent when: the owner sends a test event to an address on the courier website. `livemode` follows the address: true for a live one, false for a test one. No job changed. Answer with any 2xx.
+    """
+
+    id: str
+    """`evt_` and a UUID. The same event can come twice, with the same id: skip one you have handled."""
+    type: Literal["ping"]
+    """What happened."""
+    apiVersion: Union[Literal["2026-11-25"], str]
+    """The shape of the body."""
+    createdAt: str
+    """When the change committed (UTC, ms precision)."""
+    livemode: bool
+    """True: a real job. False: a practice job."""
+    account: CourierEventAccount
+    """The Waysdrop account your webhook address belongs to."""
+    sequence: int
+    """Goes up for each job, rider or vehicle (`data.object.id`). Skip an event lower than the last one you used. It can jump."""
+    data: PingEventData
+
+
+CourierEventType = Literal["job.requested", "job.request_closed", "job.assigned", "job.unassigned", "job.changed", "job.cancelled", "job.completed", "rider.updated", "vehicle.updated", "ping"]
 """The nine event types Waysdrop sends a courier company."""
 
 
@@ -1317,6 +1356,7 @@ COURIER_EVENT_TYPES: Final[Tuple[CourierEventType, ...]] = (
     "job.completed",
     "rider.updated",
     "vehicle.updated",
+    "ping",
 )
 """The nine event types Waysdrop sends a courier company."""
 
@@ -1331,6 +1371,7 @@ CourierEvent = Union[
     JobCompletedEvent,
     RiderUpdatedEvent,
     VehicleUpdatedEvent,
+    PingEvent,
 ]
 """A webhook event. Branch on `event["type"]`, and `event["data"]["object"]` has that event's fields. New types can appear: do nothing for one you don't know."""
 

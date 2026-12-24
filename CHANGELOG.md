@@ -8,7 +8,7 @@
     - Lists: `for job in courier.list_jobs()` for every item, `.page()` for one page.
     - `upload_proof` and `upload_vehicle_photo` take `bytes`, a binary file or a `pathlib.Path`.
     - `stop=threading.Event()` ends a call and its waits; asyncio tasks are cancelled as usual.
-    - `construct_courier_event` checks a webhook and gives one of nine typed events.
+    - `construct_courier_event` checks a webhook and gives one of ten typed events, `ping` included.
     - The types are made from the API contract (`python contract/generate.py`), with its words as docstrings.
 - **Fixes in the Partner, Storefront and OAuth clients:**
     - Redirects are never followed, also with your own `httpx` client that follows them: the key, client secret and tokens stay with Waysdrop. A 3xx raises `WaysdropError` or `OAuthError` with its status. `OAuthClient` used to return `{}` for one.

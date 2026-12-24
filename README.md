@@ -603,9 +603,9 @@ def waysdrop_webhook():
     return "", 200  # within 10 seconds, then do the work
 ```
 
-`event` is one of nine types (`COURIER_EVENT_TYPES`). Branch on `event["type"]`, and `event["data"]["object"]` has that event's fields. Events carry ids and states, never customer details: read the job with `get_job` and work with that. Always pass the raw bytes, not parsed JSON. A message more than 5 minutes old is refused.
+`event` is one of ten types (`COURIER_EVENT_TYPES`), `ping` included. Branch on `event["type"]`, and `event["data"]["object"]` has that event's fields. Events carry ids and states, never customer details: read the job with `get_job` and work with that. Always pass the raw bytes, not parsed JSON. A message more than 5 minutes old is refused.
 
-The test button on the courier website sends an event with the type `ping`. It is not one of the nine: answer 2xx and do nothing else, as for any type you don't know. Its `livemode` follows the address, so one sent to a live address has `livemode: True`.
+The test button on the courier website sends `ping`: answer 2xx and do nothing else. Its `livemode` follows the address, so one sent to a live address has `livemode: True`. A type this version does not know still comes through: answer it 2xx too.
 
 ---
 

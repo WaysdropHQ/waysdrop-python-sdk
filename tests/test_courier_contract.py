@@ -78,7 +78,7 @@ def test_the_error_codes_and_event_types_are_those_of_the_contract():
     assert list(COURIER_ERRORS) == CONTRACT["components"]["schemas"]["CourierErrorCode"]["enum"]
     for code, status, meaning, todo in generate.error_codes_of(CONTRACT):
         assert COURIER_ERRORS[code] == (status, meaning, todo)
-    assert len(COURIER_EVENT_TYPES) == 9
+    assert len(COURIER_EVENT_TYPES) == 10
     assert list(COURIER_EVENT_TYPES) == [kind for kind, _, _ in generate.events_of(CONTRACT)]
 
 

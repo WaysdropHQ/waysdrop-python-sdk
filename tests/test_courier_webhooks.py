@@ -78,10 +78,19 @@ def test_300_seconds_old_is_accepted_301_is_not_and_the_time_cannot_be_changed()
     assert reason("{}", header.replace(str(T), str(T + 1000)), "s", T + 1000) == "SIGNATURE_MISMATCH"
 
 
-def test_the_websites_test_button_a_ping_passes_and_is_none_of_the_nine_types() -> None:
-    body = json.dumps({"id": "evt_1", "type": "ping", "livemode": True, "data": {"object": {"object": "ping"}}})
-    event = construct_courier_event(body, f"t={T},v1={sign('whsec_a', body.encode())}", "whsec_a", now=at(T))
+def test_the_websites_test_button_the_contracts_ping_is_one_of_the_types() -> None:
+    body = (FIXTURES / "ping.json").read_bytes()
+    event = construct_courier_event(body, f"t={T},v1={sign('whsec_a', body)}", "whsec_a", now=at(T))
+    assert "ping" in COURIER_EVENT_TYPES
     assert event["type"] == "ping"
+    assert event["livemode"] is True
+    assert event["data"]["object"]["object"] == "ping"
+
+
+def test_a_type_this_version_does_not_know_still_comes_through() -> None:
+    body = json.dumps({"id": "evt_1", "type": "job.something_new", "data": {"object": {"x": 1}}}).encode()
+    event = construct_courier_event(body, f"t={T},v1={sign('whsec_a', body)}", "whsec_a", now=at(T))
+    assert event == json.loads(body)
     assert event["type"] not in COURIER_EVENT_TYPES
 
 

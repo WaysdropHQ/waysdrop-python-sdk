@@ -27,10 +27,10 @@ def construct_courier_event(
         tolerance_seconds: How old or early the message may be.
         now: Gives the time in unix seconds, for your tests.
 
-    The test button on the courier website sends an event with the type `ping`.
-    It is not about a job and is not one of `COURIER_EVENT_TYPES`: do nothing
-    with it and answer 2xx, as for any type you don't know. Its `livemode`
-    follows the address, so one sent to a live address says True.
+    `COURIER_EVENT_TYPES` has ten types, `ping` included: what the test button on
+    the courier website sends. A `ping` is not about a job: do nothing with it and
+    answer 2xx. Its `livemode` follows the address, so one sent to a live address
+    says True. A type this version does not know still comes through.
 
     Raises:
         WebhookSignatureError: It did not come from Waysdrop, or is more than 5
