@@ -173,6 +173,13 @@ class RecipientPhoneRequiredError(WaysdropError):
         self.dropoff_index = int(match.group(1)) if match else None
 
 
+def retry_after_header(value: Optional[str]) -> Optional[int]:
+    """The seconds of a `Retry-After` header, or None (an HTTP date is ignored)."""
+    if value is None or not _RETRY_AFTER.fullmatch(value.strip()):
+        return None
+    return int(value)
+
+
 def waysdrop_error_from(
     data: object,
     *,
@@ -189,17 +196,12 @@ def waysdrop_error_from(
     details = body.get("details")
     details = details if isinstance(details, dict) else None
     quota = body.get("quota")
-    seconds = (
-        int(retry_after)
-        if retry_after is not None and _RETRY_AFTER.fullmatch(retry_after.strip())
-        else None
-    )
     kwargs: dict[str, Any] = {
         "status_code": body.get("statusCode", status_code),
         "details": details,
         "quota": quota if isinstance(quota, dict) else None,
         "path": _str_or_none(body.get("path")),
-        "retry_after_seconds": seconds,
+        "retry_after_seconds": retry_after_header(retry_after),
     }
     if (details or {}).get("code") == _RECIPIENT_PHONE_REQUIRED:
         return RecipientPhoneRequiredError(message, **kwargs)
@@ -212,9 +214,10 @@ def is_waysdrop_error(err: object, code: Optional[str] = None) -> bool:
 
 
 def infer_key_type(api_key: str) -> ApiKeyType:
-    if PUBLIC_KEY_PATTERN.match(api_key):
+    # fullmatch: `$` alone also matches before a last line break.
+    if PUBLIC_KEY_PATTERN.fullmatch(api_key):
         return "public"
-    if SECRET_KEY_PATTERN.match(api_key):
+    if SECRET_KEY_PATTERN.fullmatch(api_key):
         return "secret"
     raise ValueError(
         "Invalid API key format. Expected secret (wsp_live_/wsp_staging_) "
@@ -223,7 +226,7 @@ def infer_key_type(api_key: str) -> ApiKeyType:
 
 
 def validate_api_key(api_key: str) -> None:
-    if not SECRET_KEY_PATTERN.match(api_key) and not PUBLIC_KEY_PATTERN.match(api_key):
+    if not SECRET_KEY_PATTERN.fullmatch(api_key) and not PUBLIC_KEY_PATTERN.fullmatch(api_key):
         raise ValueError(
             "Invalid API key format. Expected wsp_live_/wsp_staging_ or "
             "wsp_pub_live_/wsp_pub_staging_ with 64 hex chars."

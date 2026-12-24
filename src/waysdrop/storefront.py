@@ -17,16 +17,17 @@ Transport rules, for every call here:
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Awaitable, Callable, Mapping, Optional, Sequence, Union, cast
-from urllib.parse import quote
 
 if sys.version_info >= (3, 10):
     from typing import TypeGuard
 else:
     from typing_extensions import TypeGuard
 
+from waysdrop._address import path_id
+from waysdrop._secret import check_header_token
 from waysdrop.storefront_types import (
     StorefrontAttribute,
     StorefrontBagQuote,
@@ -73,7 +74,8 @@ class StorefrontCall:
     path: str
     params: Optional[Mapping[str, Union[str, list[str]]]] = None
     body: Optional[Mapping[str, object]] = None
-    headers: Optional[Mapping[str, str]] = None
+    # Not in the repr: it can hold the shopper's token.
+    headers: Optional[Mapping[str, str]] = field(default=None, repr=False)
 
 
 SendSync = Callable[[StorefrontCall], object]
@@ -83,12 +85,8 @@ SendAsync = Callable[[StorefrontCall], Awaitable[object]]
 # ---------------------------------------------------------------- call builders (pure)
 
 
-def _seg(value: str) -> str:
-    return quote(value, safe="")
-
-
 def _store_path(store_id: str, rest: str = "") -> str:
-    return f"/api/stores/{_seg(store_id)}{rest}"
+    return f"/api/stores/{path_id(store_id, 'store_id')}{rest}"
 
 
 def _query(**entries: Union[str, int, list[str], None]) -> Optional[dict[str, Union[str, list[str]]]]:
@@ -116,7 +114,7 @@ def _shopper_headers(shopper_token: Optional[str], *, required: bool) -> dict[st
         raise TypeError("shopperToken is required: sign the shopper in first")
     if not shopper_token:
         raise ValueError("shopperToken is required: sign the shopper in first")
-    return {SHOPPER_TOKEN_HEADER: shopper_token}
+    return {SHOPPER_TOKEN_HEADER: check_header_token(shopper_token, "shopperToken")}
 
 
 def _key_headers(idempotency_key: str) -> dict[str, str]:
@@ -172,7 +170,7 @@ def _list_products(
 
 def _get_product(store_id: str, id_or_slug: str, currency: Optional[str]) -> StorefrontCall:
     return StorefrontCall(
-        "GET", _store_path(store_id, f"/products/{_seg(id_or_slug)}"), params=_query(currency=currency)
+        "GET", _store_path(store_id, f"/products/{path_id(id_or_slug, 'id_or_slug')}"), params=_query(currency=currency)
     )
 
 
@@ -190,7 +188,7 @@ def _sync_products(store_id: str, body: StorefrontProductSyncRequest, idempotenc
 
 
 def _stock_path(store_id: str, branch_id: str) -> str:
-    return _store_path(store_id, f"/branches/{_seg(branch_id)}/stock")
+    return _store_path(store_id, f"/branches/{path_id(branch_id, 'branch_id')}/stock")
 
 
 def _list_stock(store_id: str, branch_id: str, limit: Optional[int], cursor: Optional[str]) -> StorefrontCall:
@@ -233,11 +231,11 @@ def _create_order(
 
 def _get_order(store_id: str, order_id: str, shopper_token: Optional[str]) -> StorefrontCall:
     headers = _headers(_shopper_headers(shopper_token, required=False))
-    return StorefrontCall("GET", _store_path(store_id, f"/orders/{_seg(order_id)}"), headers=headers)
+    return StorefrontCall("GET", _store_path(store_id, f"/orders/{path_id(order_id, 'order_id')}"), headers=headers)
 
 
 def _return_path(store_id: str, order_id: str, rest: str = "") -> str:
-    return _store_path(store_id, f"/orders/{_seg(order_id)}/return{rest}")
+    return _store_path(store_id, f"/orders/{path_id(order_id, 'order_id')}/return{rest}")
 
 
 def _get_return(store_id: str, order_id: str, shopper_token: str) -> StorefrontCall:
@@ -284,7 +282,7 @@ def _list_price_offers(
 
 def _get_price_offer(store_id: str, offer_id: str, shopper_token: str) -> StorefrontCall:
     headers = _headers(_shopper_headers(shopper_token, required=True))
-    return StorefrontCall("GET", _offer_path(store_id, f"/{_seg(offer_id)}"), headers=headers)
+    return StorefrontCall("GET", _offer_path(store_id, f"/{path_id(offer_id, 'offer_id')}"), headers=headers)
 
 
 def _write_offer(
@@ -308,7 +306,7 @@ def _answer_offer(
     shopper_token: str,
     idempotency_key: str,
 ) -> StorefrontCall:
-    path = _offer_path(store_id, f"/{_seg(offer_id)}/{action}")
+    path = _offer_path(store_id, f"/{path_id(offer_id, 'offer_id')}/{action}")
     return _write_offer(path, body, shopper_token, idempotency_key)
 
 

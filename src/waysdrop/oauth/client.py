@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, Sequence, cast
 
 import httpx
 
+from waysdrop._address import check_address
+from waysdrop._answer import read_answer, time_limit
+from waysdrop._secret import Secret, check_header_token
 from waysdrop.oauth.authorize import build_authorize_url
 from waysdrop.oauth.errors import OAuthError, infer_oauth_issuer, validate_client_id
 from waysdrop.oauth.types import DiscoveryDocument, PkcePair, TokenResponse, UserInfo
@@ -23,10 +26,14 @@ class OAuthClient:
         client: httpx.Client | None = None,
     ) -> None:
         validate_client_id(client_id)
+        # Empty or left out: a public app, which has no secret.
+        if client_secret:
+            check_header_token(client_secret, "client_secret")
         self._client_id = client_id
-        self._client_secret = client_secret
+        # Wrapped, so printing or dumping the client never shows the secret.
+        self._client_secret = Secret(client_secret) if client_secret else None
         self._redirect_uri = redirect_uri
-        self._issuer = (issuer or infer_oauth_issuer(client_id)).rstrip("/")
+        self._issuer = check_address(issuer or infer_oauth_issuer(client_id), "issuer")
         self._timeout = timeout
         self._client = client or httpx.Client(timeout=timeout)
         self._discovery: DiscoveryDocument | None = None
@@ -42,9 +49,8 @@ class OAuthClient:
 
     def get_discovery(self) -> DiscoveryDocument:
         if self._discovery is None:
-            res = self._client.get(f"{self._issuer}/oauth/.well-known/openid-configuration")
-            res.raise_for_status()
-            self._discovery = cast(DiscoveryDocument, res.json())
+            document = self._request("GET", "/oauth/.well-known/openid-configuration")
+            self._discovery = cast(DiscoveryDocument, document)
         return self._discovery
 
     def build_authorize_url(
@@ -71,7 +77,7 @@ class OAuthClient:
             "client_id": self._client_id,
         }
         if self._client_secret:
-            body["client_secret"] = self._client_secret
+            body["client_secret"] = self._client_secret.reveal()
         if code_verifier:
             body["code_verifier"] = code_verifier
         return self._token_request(body)
@@ -83,7 +89,7 @@ class OAuthClient:
             "client_id": self._client_id,
         }
         if self._client_secret:
-            body["client_secret"] = self._client_secret
+            body["client_secret"] = self._client_secret.reveal()
         return self._token_request(body)
 
     def revoke_token(self, token: str) -> None:
@@ -92,7 +98,7 @@ class OAuthClient:
             "client_id": self._client_id,
         }
         if self._client_secret:
-            body["client_secret"] = self._client_secret
+            body["client_secret"] = self._client_secret.reveal()
         self._request("POST", "/oauth/revoke", json=body)
 
     def get_user_info(self, access_token: str) -> UserInfo:
@@ -101,7 +107,7 @@ class OAuthClient:
             self._request(
                 "GET",
                 "/oauth/userinfo",
-                headers={"Authorization": f"Bearer {access_token}"},
+                headers={"Authorization": f"Bearer {check_header_token(access_token, 'access_token')}"},
             ),
         )
 
@@ -121,13 +127,20 @@ class OAuthClient:
             f"{self._issuer}{path}",
             json=json,
             headers={"Accept": "application/json", **(headers or {})},
+            # Followed, a redirect would carry the secret or token to another address,
+            # and another address must not say where people sign in.
+            follow_redirects=False,
+            timeout=cast(Any, time_limit(self._client, self._timeout)),
         )
-        payload = res.json() if res.content else {}
-        if res.status_code >= 400:
+        fault, payload = read_answer(res.status_code, res.content)
+        if fault is not None:
+            raise OAuthError(res.status_code, message=fault)
+        if not res.is_success:
+            body = cast("dict[str, Any]", payload)
             raise OAuthError(
                 res.status_code,
-                error=payload.get("error") if isinstance(payload, dict) else None,
-                error_description=payload.get("error_description") if isinstance(payload, dict) else None,
-                message=payload.get("message") if isinstance(payload, dict) else None,
+                error=body.get("error"),
+                error_description=body.get("error_description"),
+                message=body.get("message"),
             )
-        return cast(dict[str, object], payload)
+        return cast("dict[str, object]", payload)

@@ -29,7 +29,7 @@ def infer_oauth_issuer(client_id: str) -> str:
 
 
 def validate_client_id(client_id: str) -> None:
-    if not CLIENT_ID_PATTERN.match(client_id):
+    if not CLIENT_ID_PATTERN.fullmatch(client_id):
         raise ValueError(
             "Invalid OAuth client ID format. Expected wdo_live_… or wdo_staging_… with 32 hex chars."
         )
