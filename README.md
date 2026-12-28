@@ -743,7 +743,7 @@ user = oauth.get_user_info(tokens["access_token"])
 
 OAuth responses are raw JSON (not the Partner API envelope). Errors raise `OAuthError`.
 
-See `examples/oauth/` and [OAuth docs](https://docs.waysdrop.com/get-started/oauth).
+See `examples/oauth/` and [OAuth docs](https://www.waysdrop.com/doc/get-started/oauth) (for partners: sign in with your Waysdrop account and ask for access).
 
 ---
 
