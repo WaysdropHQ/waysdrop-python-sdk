@@ -82,7 +82,7 @@ except WaysdropError as err:
 
 No client follows a redirect, because your key would go along: a 3xx answer is an error, and so is an answer that is not JSON (a proxy's HTML page). Its `status_code` says which.
 
-`err.code` is `details.code` (`MULTI_STOP_ERROR_STATUS` lists the multi-stop codes with their status), `err.field` and `err.reason` are `details.field` and `details.reason`, and `err.retry_after_seconds` comes from `Retry-After`. New codes can appear: fall back on `err.status_code`.
+`err.code` is `details.code` (`MULTI_STOP_ERROR_STATUS` lists the codes of creating a delivery with their status), `err.field` and `err.reason` are `details.field` and `details.reason`, and `err.retry_after_seconds` comes from `Retry-After`. New codes can appear: fall back on `err.status_code`.
 
 ---
 
@@ -142,6 +142,38 @@ pricing = client.get_pricing(
 | `delete_package(package_id)`                | `DELETE /api/package/:id` | `None`                  |
 | `list_packages(currency=)`                  | `GET /api/packages`       | `list[DeliveryPackage]` |
 
+#### Photos of a package
+
+| SDK method             | HTTP                                  | Returns                |
+| ---------------------- | ------------------------------------- | ---------------------- |
+| `upload_images(files)` | `POST /file/bulk-upload?use=delivery` | `UploadImagesResponse` |
+
+Upload the photo first, then save its address on the package:
+
+```python
+from pathlib import Path
+
+image = client.upload_images([Path("shoes.jpg")])["urls"][0]
+if not isinstance(image, str):
+    raise RuntimeError("The photo was not saved. Send it again.")
+
+client.create_or_update_package(
+    {
+        "name": "Shoes",
+        "quantity": 1,
+        "weight": {"value": "1.2", "unit": "kg"},
+        "image": image,  # within 24 hours of the upload
+    }
+)
+```
+
+- **What you can send:** 1 to 7 images of up to 9 MB each, as JPG, PNG, WebP, GIF or AVIF. An image is its bytes, a binary file (opened with `"rb"`) or a `pathlib.Path`. A plain text is refused: a path that comes from someone else could read any file on your server.
+- **iPhone photos** are often HEIC files, which are not accepted. Turn them into a JPG or PNG first.
+- **A wrong file is refused before anything is sent**, with a `ValueError` that says which one and why (a `TypeError` for something that is no file). The API checks again, and answers with status 400, 413 or 415.
+- **`urls` has one entry per image, in your order.** One that could not be saved is `{"error": "UPLOAD_FAILED"}`: send that one again.
+- **Photos are private.** An address opens for 15 to 30 minutes, so don't save it to show later.
+- Each upload is one billed call, however many images it has. Seven large photos can take longer than 30 seconds to send: give the client a longer `timeout`.
+
 ### Deliveries
 
 | Method                                                        | HTTP                           | Returns                  |
@@ -151,6 +183,8 @@ pricing = client.get_pricing(
 | `list_deliveries(status=, search=, page=, limit=, currency=)` | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `get_delivery(delivery_id, currency=)`                        | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
 | `resend_collection_link(delivery_id)`                         | `POST /api/deliveries/:id/collection-link` | `ResendCollectionLinkResponse` |
+
+**Retry without a second delivery.** Pass an `idempotency_key`: a text of your own that names this one delivery. Use a new one for each delivery, and the same one, with the same body, on every retry. You then get the first delivery back and pay once. The same key with another body is a 409 `IDEMPOTENCY_KEY_REUSED`: nothing is created or charged. Without a key, every call creates a delivery.
 
 ```python
 created = client.create_delivery_request(
@@ -165,7 +199,7 @@ created = client.create_delivery_request(
         "destinationContactEmail": "jane@example.com",
     },
     currency="NGN",
-    idempotency_key=order.waysdrop_key,  # optional: one per delivery, the same on every retry
+    idempotency_key=order.waysdrop_key,  # optional: one per delivery, the same key and body on every retry
 )
 ```
 
@@ -221,7 +255,7 @@ quote = client.quote_multi_stop_delivery(
 print(quote["total"])  # {"amountMinor": "750000", "currency": "NGN"}: integer minor units
 print(parse_minor_units(quote["total"]))  # 750000
 
-# 3. Book it within 15 minutes. One idempotency key per booking; reuse it on every retry.
+# 3. Book it within 15 minutes. One idempotency key per booking: send the same key and the same body on every retry.
 idempotency_key = str(uuid.uuid4())
 try:
     booked = client.create_multi_stop_delivery(
@@ -238,6 +272,7 @@ except RecipientPhoneRequiredError as err:
     ...  # A drop-off needs its delivery code but has no phone: err.field, err.dropoff_index
 ```
 
+- **Idempotency key:** the same key with another body is a 409 `IDEMPOTENCY_KEY_REUSED`, and nothing is booked. Use a new key for a new booking.
 - **Either/or:** send `quoteId` (the price you were quoted) **or** `pickups` and `dropoffs` (priced now). The `TypedDict`s (`CreateFromQuote`, `CreateFromStops`) refuse, for a type checker, a stop option beside a `quoteId`, `callbackUrl` with `WALLET`, and a `SCHEDULED` time without a `slot`. Nothing is checked at runtime beyond the idempotency key.
 - **Delivery codes:** each drop-off completes with its recipient's code, so each needs `recipient.phone` (or `address.contactPhone`). `requireDeliveryProofCode: False` turns codes off, except when any drop-off has `payOnDelivery`. Otherwise the create is a 422 `RecipientPhoneRequiredError`. The quote checks only pay-on-delivery drops, because the code setting comes with the create.
 - **One courier:** drop-offs with a different `fleetTypeId`, timing or `courier` are 400 `STOPS_INVALID_INPUT` (`err.reason`: `VEHICLES_DIFFER`, `TIMING` or `COURIERS_DIFFER`). Book them as separate deliveries.
@@ -275,6 +310,8 @@ except RecipientPhoneRequiredError as err:
 | `returns.get(store_id, order_id, *, shopper_token)`                        | `GET .../orders/{orderId}/return`       | `StorefrontReturn`                       |
 | `returns.quote(store_id, order_id, body, *, shopper_token)`                | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote`                 |
 | `returns.book(store_id, order_id, body, *, shopper_token, idempotency_key)` | `POST .../orders/{orderId}/return`     | `StorefrontReturn`                       |
+
+A product's `condition` is `NEW`, `USED`, or `None` when the store has not said. In `catalogue.sync_products`, leave it out to keep it, or send `None` to clear it.
 
 A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` (`is_waysdrop_error(err, "STORE_NOT_TRADING")`). These calls still work: `catalogue.list_stores`, `shoppers.me`, `shoppers.sign_out`, `orders.get`, `orders.list`, `returns`, and reading price offers.
 
@@ -387,13 +424,16 @@ except WaysdropError as err:
     log.warning("%s %s %s (%s) call %s", err.status_code, err.code, err, err.next_step, err.correlation_id)
 ```
 
-`STOREFRONT_ERROR_STATUS` lists the Storefront codes with their status, and `COMMON_ERROR_STATUS` those any `/api/*` call can return:
+`STOREFRONT_ERROR_STATUS` lists the Storefront codes with their status, `COMMON_ERROR_STATUS` those any `/api/*` call can return, `PAYMENT_ERROR_STATUS` those of `create_payment_checkout`, `DELIVERY_REQUEST_ERROR_STATUS` those only `create_delivery_request` returns, `CANCEL_DELIVERY_ERROR_STATUS` and `COLLECTION_LINK_ERROR_STATUS` those of cancelling and of the collection link, and `WEBHOOK_ERROR_STATUS` those of `client.webhooks`:
 
 | Status | `err.code` | What to do |
 | ------ | ---------- | ---------- |
 | 400 | `VALIDATION_FAILED` | Fix the fields in `err.errors`. It is empty when no single field is wrong, such as a body that is not JSON: read the message. |
 | 401, 403 | `API_KEY_...`, `SECRET_KEY_IN_BROWSER` | The key is missing, wrong, expired, switched off or not allowed here. `err.next_step` says what to do. |
 | 402 | `API_BILLING_UNPAID` | Top up your merchant wallet. |
+| 403 | `API_KEY_STORE_SUSPENDED` | Waysdrop suspended a store of your account. Contact support. The same key works again when the suspension ends. |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | This key was used with another body. Nothing was done. To retry, send the first body again; for something new, use a new key. |
+| 422 | `PAYMENT_UNAVAILABLE` | We can't open a payment page for this amount or country. Nothing was created or charged. |
 | 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Change the request. Sending it again does not help. |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, and the Storefront's limits | Wait `err.retry_after_seconds`. Only a `PRICE_OFFER_LIMIT` with `err.details["limit"]` `TOO_MANY_LIVE` has none: an open offer must be answered or withdrawn first. |
 | 503 | `MAINTENANCE` | Nothing was done. Send it again after `err.retry_after_seconds`, with the same idempotency key. |
@@ -424,8 +464,14 @@ checkout = client.create_payment_checkout(
     },
     currency="NGN",
 )
+# Send the payer to checkout["checkout_url"].
+# checkout["credit"]: what your wallet gets, for example {"minor": "1000000", "currency": "NGN"} (NGN 10,000.00).
 payment = client.get_payment_by_external_reference("order-123")
 ```
+
+Leave `callbackUrl` out: only Waysdrop's own pages are accepted there. After paying, the payer sees Waysdrop's own "paid" page.
+
+Two errors to expect, both 422, and nothing was charged: `PAYMENT_UNAVAILABLE` (we can't open a payment page for this amount or country) and `TOP_UP_OVER_MAXIMUM` (too much for one payment: `err.details["maximum"]` has the most you can ask for).
 
 ### FX
 
@@ -450,6 +496,75 @@ if is_webhook_event(envelope, "p2p.delivery.created"):
     tracking_id = envelope["data"]["trackingId"]
 ```
 
+### Set up webhooks
+
+A webhook is a message Waysdrop sends to your server when something happens, such as a delivery being collected. An **endpoint** is the address of yours it goes to. Set them up here, with `client.webhooks`, or in the dashboard. (The functions above and below check the signature of what you receive.) Secret key only; none of these calls is billed. `AsyncWaysdropClient` has the same calls, awaited.
+
+| SDK method                                                   | HTTP                                             | Returns                  |
+| ------------------------------------------------------------ | ------------------------------------------------ | ------------------------ |
+| `webhooks.list_event_types()`                                | `GET /v2/webhooks/event-types`                   | `WebhookEventCatalogue`  |
+| `webhooks.create_endpoint(body)`                             | `POST /v2/webhooks/endpoints`                    | `WebhookEndpointCreated` |
+| `webhooks.list_endpoints()`                                  | `GET /v2/webhooks/endpoints`                     | `WebhookEndpointList`    |
+| `webhooks.get_endpoint(endpoint_id)`                         | `GET /v2/webhooks/endpoints/{id}`                | `WebhookEndpoint`        |
+| `webhooks.update_endpoint(endpoint_id, body)`                | `PATCH /v2/webhooks/endpoints/{id}`              | `WebhookEndpointUpdated` |
+| `webhooks.delete_endpoint(endpoint_id)`                      | `DELETE /v2/webhooks/endpoints/{id}`             | `WebhookEndpointDeleted` |
+| `webhooks.rotate_secret(endpoint_id, expires_in_seconds=)`   | `POST /v2/webhooks/endpoints/{id}/secret/rotate` | `WebhookSecretRotated`   |
+| `webhooks.ping(endpoint_id)`                                 | `POST /v2/webhooks/endpoints/{id}/ping`          | `WebhookPingSent`        |
+| `webhooks.list_deliveries(endpoint_id, limit=, cursor=, status=, event_type=)` | `GET /v2/webhooks/endpoints/{id}/deliveries` | `WebhookDeliveryPage` |
+| `webhooks.replay(endpoint_id, {"from", "to", "types", "scope"})` | `POST /v2/webhooks/endpoints/{id}/replay`    | `WebhookReplayQueued`    |
+| `webhooks.get_delivery(delivery_id)`                         | `GET /v2/webhooks/deliveries/{id}`               | `WebhookDeliveryDetail`  |
+| `webhooks.resend_delivery(delivery_id)`                      | `POST /v2/webhooks/deliveries/{id}/resend`       | `WebhookDelivery`        |
+
+```python
+# 1. Add your address. Save the secret now: it is never shown again. Don't log the answer.
+created = client.webhooks.create_endpoint(
+    {
+        "url": "https://shop.example/webhooks/waysdrop",
+        "enabledEvents": ["delivery.collected", "delivery.delivered"],  # or ["*"] for everything
+        "description": "Order updates",
+    }
+)
+save_secret(created["secret"])  # your own function
+endpoint_id = created["endpoint"]["id"]
+
+# 2. Send a test event, and see how it went.
+delivery_id = client.webhooks.ping(endpoint_id)["deliveryId"]
+delivery = client.webhooks.get_delivery(delivery_id)
+# "pending" for the first moments
+print(delivery["status"], delivery["responseStatus"], delivery["errorCode"])
+```
+
+`create_endpoint` is not safe to repeat: every call makes an endpoint. When an answer got lost, look in `list_endpoints` first. An account can have 16.
+
+**Your server was down?** Send the events of that time again, up to 28 days back and 7 days per call:
+
+```python
+from datetime import datetime, timedelta, timezone
+
+to = datetime.now(timezone.utc)
+since = to - timedelta(days=1)
+while since is not None:
+    queued = client.webhooks.replay(endpoint_id, {"from": since, "to": to, "scope": "undelivered"})
+    since = queued["nextFrom"]  # not None: there is more
+```
+
+`scope: "undelivered"` sends only what your address never accepted. Your server can still get an event twice: skip an `event.id` you already handled.
+
+**An endpoint can switch itself off:** when your address answers 410, or accepts nothing for 3 days. `disabledReason` says why. Switch it on with `update_endpoint(endpoint_id, {"status": "enabled"})`, then replay what you missed.
+
+**Errors.** `WEBHOOK_ERROR_STATUS` lists them. When the key is refused, `err.code` is a general `UNAUTHENTICATED` or `FORBIDDEN`, and `err.reason` has the exact one, such as `API_KEY_EXPIRED`:
+
+```python
+from waysdrop import WaysdropError, is_waysdrop_error
+
+try:
+    client.webhooks.create_endpoint({"url": "http://shop.example/hook", "enabledEvents": ["*"]})
+except WaysdropError as err:
+    if not is_waysdrop_error(err, "WEBHOOK_URL_INVALID"):
+        raise
+    print(err.reason)  # "NOT_HTTPS"
+```
+
 ### Webhooks v2 (`Waysdrop-Signature`)
 
 v2 deliveries are signed per endpoint: the header is `t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where `v1` is the lowercase hex HMAC-SHA256 (key: the whole `whsec_...` secret string, prefix included) of `"<t>.<raw body>"`. Verify the **raw** request body (the exact bytes received), never a re-serialised object.
@@ -470,7 +585,7 @@ except WebhookSignatureError as err:
 ```
 
 - `verify_webhook_v2(raw_body, header, secret_or_secrets, *, tolerance_seconds=300, now=None)` only verifies; `construct_webhook_event_v2` verifies, then parses the body (`INVALID_JSON` when it is signed but not JSON).
-- Pass every live secret during a rotation (current and previous): the header carries one `v1` per active secret, and every secret is compared with every `v1` in constant time. Empty or unset secrets are skipped (none left is `NO_SECRETS`).
+- Pass every live secret during a rotation (`client.webhooks.rotate_secret` makes one; current and previous): the header carries one `v1` per active secret, and every secret is compared with every `v1` in constant time. Empty or unset secrets are skipped (none left is `NO_SECRETS`).
 - The timestamp must be within `tolerance_seconds` (default 300, both past and future). `now` returns unix **seconds**, for tests. A bad option raises `ValueError`, never passes.
 - The error message never contains the body, the header, a signature or a secret. Do not log them either.
 - `is_webhook_signature_error(err, reason=None)` checks the type and optionally the reason. The legacy `verify_signature` is unchanged.

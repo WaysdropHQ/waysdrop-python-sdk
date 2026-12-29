@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased (API 3.1.0)
+
+Nothing you wrote for 2.5.0 has to change. Everything is on `WaysdropClient` and `AsyncWaysdropClient`.
+
+- **Set up webhooks from code.** `client.webhooks`: `list_event_types`, `create_endpoint`, `list_endpoints`, `get_endpoint`, `update_endpoint`, `delete_endpoint`, `rotate_secret`, `ping`, `list_deliveries`, `get_delivery`, `resend_delivery` and `replay`. Choose which address of yours gets which events, see what was sent, and send it again up to 28 days back. Secret key only; none of it is billed. The answers with a secret are plain dicts: don't log them.
+- **Upload package photos.** `client.upload_images(files)` takes 1 to 7 images (bytes, a binary file or a `pathlib.Path`) and gives back an address for each, to use as a package's `image`. A file over 9 MB, a HEIC photo, or a file that is not an image raises `ValueError` before anything is sent.
+- **An idempotency key used again with another body is refused.** The API now answers 409 `IDEMPOTENCY_KEY_REUSED` on `create_delivery_request` too, as on `create_multi_stop_delivery`, and nothing is created or charged. Before, it gave the first delivery back. To retry, send the same body with the same key. For a new delivery, use a new key.
+- **New error codes.** `API_KEY_STORE_SUSPENDED` in `COMMON_ERROR_STATUS`; `PAYMENT_UNAVAILABLE` and `CURRENCY_UNAVAILABLE` in `MULTI_STOP_ERROR_STATUS` (`create_delivery_request` returns them too). New lists: `PAYMENT_ERROR_STATUS` (`TOP_UP_OVER_MAXIMUM`, `PAYMENT_UNAVAILABLE`), `CANCEL_DELIVERY_ERROR_STATUS` and `WEBHOOK_ERROR_STATUS`.
+- `err.errors` and `err.quota` are also filled where the API sends them in the other of its two places, as on `client.webhooks`. The wrong fields are then in `err.details["errors"]` too.
+- **New or used.** `condition` on Storefront products and on `catalogue.sync_products`: `NEW`, `USED` or `None`.
+- `credit` on `create_payment_checkout`: what your wallet gets when the payment is made.
+- Fields the API already took, in the bodies you pass: `pinSource`, `gpsAccuracyM`, `gpsFixAt`, `landmark` and `deliveryInstructions` on an origin or destination; `courierIds`; `packageType` and `items` on `get_pricing`. `isStale` and `fromSnapshot` are typed on display amounts.
+- Docs: leave `callbackUrl` out. Only Waysdrop's own pages are accepted there.
+
 ## 2.5.0 (API 3.1.0) - 2026-12-24
 
 2.4.0 was not published on its own; its changes are in 2.5.0.

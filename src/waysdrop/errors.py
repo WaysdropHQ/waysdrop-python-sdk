@@ -18,6 +18,8 @@ class WaysdropFieldError(TypedDict):
 # `details.code` values any `/api/*` call can return, with their HTTP status: the request
 # can't be read, the key is refused, a limit is reached, or Waysdrop is busy.
 # `err.next_step` says what to do about a refused key, a limit, `MAINTENANCE` and `SERVICE_BUSY`.
+# On `client.webhooks` a refused key has the general code `UNAUTHENTICATED` or `FORBIDDEN` instead,
+# with these codes in `err.reason`: see WEBHOOK_ERROR_STATUS.
 COMMON_ERROR_STATUS: dict[str, int] = {
     # A field is wrong: see `err.errors`.
     "VALIDATION_FAILED": 400,
@@ -31,6 +33,9 @@ COMMON_ERROR_STATUS: dict[str, int] = {
     "API_BILLING_UNPAID": 402,
     "API_KEY_INACTIVE": 403,
     "API_KEY_EXPIRED": 403,
+    # Waysdrop suspended a store of this account: contact support. The same key works again
+    # afterwards.
+    "API_KEY_STORE_SUSPENDED": 403,
     "API_KEY_ORIGIN_NOT_ALLOWED": 403,
     # 401 on a route that takes no public key at all.
     "API_KEY_PUBLIC_NOT_ALLOWED": 403,
@@ -67,6 +72,62 @@ COLLECTION_LINK_ERROR_STATUS: dict[str, int] = {
 }
 
 
+# Codes of `create_payment_checkout`.
+PAYMENT_ERROR_STATUS: dict[str, int] = {
+    # No payment page for this amount or country. Nothing was charged.
+    "PAYMENT_UNAVAILABLE": 422,
+    # Too much for one payment: `err.details["maximum"]["charge"]` is the most the payer can pay
+    # now. `maximum` has `usd`, `credit` and `charge`, each `{"minor": text, "currency": ...}`.
+    "TOP_UP_OVER_MAXIMUM": 422,
+}
+
+# Codes of `cancel_delivery_request`.
+CANCEL_DELIVERY_ERROR_STATUS: dict[str, int] = {
+    # The courier has collected it, or it has ended.
+    "DELIVERY_NOT_CANCELLABLE": 409,
+}
+
+# `err.code` values of `client.webhooks`. The general ones come first. For a refused key or a limit
+# `err.reason` says exactly what is wrong, with a code of COMMON_ERROR_STATUS such as
+# `API_KEY_EXPIRED`.
+WEBHOOK_ERROR_STATUS: dict[str, int] = {
+    # An id is not a UUID, or the body can't be read.
+    "BAD_REQUEST": 400,
+    "INVALID_CURSOR": 400,
+    # A field is wrong: see `err.errors`.
+    "VALIDATION_FAILED": 400,
+    # The key is missing, wrong or a public one: see `err.reason`.
+    "UNAUTHENTICATED": 401,
+    # Unpaid API usage: top up your merchant wallet.
+    "HTTP_402": 402,
+    # The key can't be used now: see `err.reason`.
+    "FORBIDDEN": 403,
+    "RATE_LIMITED": 429,
+    "INTERNAL_ERROR": 500,
+    "SERVICE_UNAVAILABLE": 503,
+    "WEBHOOK_DELIVERY_NOT_FOUND": 404,
+    "WEBHOOK_ENDPOINT_NOT_FOUND": 404,
+    # It is being sent right now: look at it again in a moment.
+    "WEBHOOK_DELIVERY_IN_FLIGHT": 409,
+    # Switch the endpoint on first: `update_endpoint(id, {"status": "enabled"})`.
+    "WEBHOOK_ENDPOINT_DISABLED": 409,
+    # You have `err.details["max"]` endpoints: delete one first.
+    "WEBHOOK_ENDPOINT_LIMIT": 409,
+    # Only an endpoint that is `legacy` already can be sent `"format": "legacy"`.
+    "WEBHOOK_FORMAT_LEGACY_ONLY": 409,
+    # A `legacy` endpoint is always sent every event. Move it to `v2` to choose.
+    "WEBHOOK_LEGACY_EVENTS_FIXED": 409,
+    # `err.details["types"]` names the ones we don't know.
+    "WEBHOOK_EVENT_TYPE_UNKNOWN": 422,
+    # `from` must be before `to`, at most 7 days before it and 28 days ago.
+    "WEBHOOK_REPLAY_RANGE_INVALID": 422,
+    # We can't send to this address: `err.reason` says why, such as `NOT_HTTPS`.
+    "WEBHOOK_URL_INVALID": 422,
+    # 5 pings a minute per endpoint.
+    "WEBHOOK_PING_RATE_LIMITED": 429,
+}
+
+
 # `details.code` values the multi-stop routes return (API 3.0.0), with their HTTP
 # status. The API adds codes over time: match on these, and fall back on
 # `status_code` for any other.
@@ -94,6 +155,8 @@ MULTI_STOP_ERROR_STATUS: dict[str, int] = {
     "TIME_WINDOW_INFEASIBLE": 422,
     "ROUTE_UNREACHABLE": 422,
     "CAPACITY_EXCEEDED": 422,
+    # We don't know this `currency`. Nothing was created or charged.
+    "CURRENCY_UNAVAILABLE": 422,
     "PRICING_UNAVAILABLE": 422,
     "PACKAGE_TOO_HEAVY_FOR_TYPE": 422,
     "PACKAGE_TYPE_VEHICLE_NOT_ALLOWED": 422,
@@ -101,6 +164,8 @@ MULTI_STOP_ERROR_STATUS: dict[str, int] = {
     "NO_EQUIPPED_COURIERS": 422,
     "POD_UNAVAILABLE": 422,
     "PAYMENT_METHOD_UNAVAILABLE": 422,
+    # No payment page for this amount or country. Nothing was created or charged.
+    "PAYMENT_UNAVAILABLE": 422,
     "RECIPIENT_PHONE_REQUIRED": 422,
     "MAPS_UPSTREAM_UNAVAILABLE": 503,
 }
@@ -272,7 +337,7 @@ class WaysdropError(Exception):
         self.field: Optional[str] = _str_or_none((details or {}).get("field"))
         # details.reason: a finer machine reason, e.g. DROP_CODE_UNREACHABLE or COURIERS_DIFFER.
         self.reason: Optional[str] = _str_or_none((details or {}).get("reason"))
-        # details.errors: each wrong field of a VALIDATION_FAILED. Empty on any other error, and
+        # What is wrong: each wrong field of a VALIDATION_FAILED. Empty on any other error, and
         # when no single field is to blame (a body that is not JSON): the message says what is.
         self.errors: list[WaysdropFieldError] = _field_errors((details or {}).get("errors"))
         # details.nextStep: what to do now, for you and your team. Don't show it to shoppers.
@@ -358,7 +423,13 @@ def waysdrop_error_from(
         message = str(message)
     details = body.get("details")
     details = details if isinstance(details, dict) else None
+    # `/v2/*` lists the wrong fields beside `details`, and keeps the quota inside it.
+    errors = body.get("errors")
+    if isinstance(errors, list) and (details or {}).get("errors") is None:
+        details = {**(details or {}), "errors": errors}
     quota = body.get("quota")
+    if quota is None:
+        quota = (details or {}).get("quota")
     kwargs: dict[str, Any] = {
         "status_code": body.get("statusCode", status_code),
         "details": details,

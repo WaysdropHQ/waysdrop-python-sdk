@@ -545,6 +545,7 @@ def test_every_common_code_comes_through_with_next_step_and_correlation_id():
             [
                 "API_KEY_INACTIVE",
                 "API_KEY_EXPIRED",
+                "API_KEY_STORE_SUSPENDED",
                 "API_KEY_ORIGIN_NOT_ALLOWED",
                 "API_KEY_PUBLIC_NOT_ALLOWED",
                 "API_KEY_ROUTE_NOT_ALLOWED",

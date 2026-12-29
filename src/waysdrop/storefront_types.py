@@ -183,6 +183,8 @@ class StorefrontProduct(TypedDict):
     takesPriceOffers: bool  # a signed-in shopper can offer a lower price now (price_offers.make)
     weightGrams: int
     updatedAt: str
+    # None when the store has not said.
+    condition: NotRequired[Union[Literal["NEW", "USED"], str, None]]
 
 
 # ---------------------------------------------------------------- offers
@@ -354,6 +356,8 @@ class StorefrontSyncProduct(_SyncProductRequired, total=False):
     options: list[StorefrontProductOption]
     variants: list[StorefrontSyncVariant]
     status: Literal["PUBLISHED", "UNPUBLISHED"]
+    # Left out keeps it, None clears it.
+    condition: NotRequired[Optional[Literal["NEW", "USED"]]]
 
 
 class _SyncRequestRequired(TypedDict):

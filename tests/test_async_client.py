@@ -10,7 +10,15 @@ import httpx
 import pytest
 from courier_stub import CORRELATION_ID, Reply, Stub, api_error, in_turn, ok
 
-from waysdrop import AsyncStorefrontApi, AsyncWaysdropClient, StorefrontApi, WaysdropClient, WaysdropError
+from waysdrop import (
+    AsyncStorefrontApi,
+    AsyncWaysdropClient,
+    AsyncWebhooksApi,
+    StorefrontApi,
+    WaysdropClient,
+    WaysdropError,
+    WebhooksApi,
+)
 
 KEY = "wsp_staging_" + "a" * 64
 RENAMED = {"close": "aclose"}
@@ -32,6 +40,7 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "create_or_update_package": lambda c: c.create_or_update_package({"packageId": "p"}, currency="GHS"),
     "delete_package": lambda c: c.delete_package("p 1"),
     "list_packages": lambda c: c.list_packages(currency="GHS"),
+    "upload_images": lambda c: c.upload_images([b"GIF89a rest"]),
     "get_wallet": lambda c: c.get_wallet(),
     "create_payment_checkout": lambda c: c.create_payment_checkout({"amount": 1}),
     "get_account": lambda c: c.get_account(),
@@ -76,6 +85,18 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "storefront.price_offers.counter": lambda c: c.storefront.price_offers.counter("s", "o", "1", **WRITE),
     "storefront.price_offers.decline": lambda c: c.storefront.price_offers.decline("s", "o", **WRITE),
     "storefront.price_offers.withdraw": lambda c: c.storefront.price_offers.withdraw("s", "o", **WRITE),
+    "webhooks.list_event_types": lambda c: c.webhooks.list_event_types(),
+    "webhooks.create_endpoint": lambda c: c.webhooks.create_endpoint({"url": "u", "enabledEvents": ["*"]}),
+    "webhooks.list_endpoints": lambda c: c.webhooks.list_endpoints(),
+    "webhooks.get_endpoint": lambda c: c.webhooks.get_endpoint("e"),
+    "webhooks.update_endpoint": lambda c: c.webhooks.update_endpoint("e", {"description": None}),
+    "webhooks.delete_endpoint": lambda c: c.webhooks.delete_endpoint("e"),
+    "webhooks.rotate_secret": lambda c: c.webhooks.rotate_secret("e", expires_in_seconds=0),
+    "webhooks.ping": lambda c: c.webhooks.ping("e"),
+    "webhooks.list_deliveries": lambda c: c.webhooks.list_deliveries("e", limit=1, status="failed"),
+    "webhooks.replay": lambda c: c.webhooks.replay("e", {"from": "a", "to": "b"}),
+    "webhooks.get_delivery": lambda c: c.webhooks.get_delivery("d"),
+    "webhooks.resend_delivery": lambda c: c.webhooks.resend_delivery("d"),
 }
 
 
@@ -104,6 +125,7 @@ def test_both_clients_have_the_same_public_methods_and_signatures() -> None:
     assert sorted(sync_groups) == sorted(async_groups)
     for group, cls in sync_groups.items():
         names += [f"storefront.{group}.{name}" for name in assert_same_surface(cls, async_groups[group])]
+    names += [f"webhooks.{name}" for name in assert_same_surface(WebhooksApi, AsyncWebhooksApi)]
     # A new call must be added to CALLS, so that the tests below send it through both clients.
     assert sorted(names) == sorted(CALLS)
 
@@ -116,8 +138,14 @@ def test_both_clients_have_the_same_public_methods_and_signatures() -> None:
 def answered(seen: list[tuple[object, ...]]) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         sent = {k: v for k, v in request.headers.items() if k != "user-agent"}
+        content = request.content
+        # A form's boundary is random, so it is written the same way for both clients.
+        boundary = sent.get("content-type", "").partition("boundary=")[2]
+        if boundary:
+            sent["content-type"] = sent["content-type"].replace(boundary, "B")
+            content = content.replace(boundary.encode(), b"B")
         seen.append(
-            (request.method, request.url.raw_path.decode(), sent, request.content, request.extensions["timeout"])
+            (request.method, request.url.raw_path.decode(), sent, content, request.extensions["timeout"])
         )
         return httpx.Response(200, json={"success": True, "data": {"id": "x"}})
 
