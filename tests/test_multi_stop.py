@@ -484,8 +484,8 @@ def test_an_http_date_retry_after_is_ignored():
     assert caught.value.retry_after_seconds is None
 
 
-def test_the_code_table_has_31_entries():
-    assert len(MULTI_STOP_ERROR_STATUS) == 32
+def test_the_code_table_has_34_entries():
+    assert len(MULTI_STOP_ERROR_STATUS) == 34
 
 
 @pytest.mark.parametrize("code,status", sorted(MULTI_STOP_ERROR_STATUS.items()))

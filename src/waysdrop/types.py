@@ -62,6 +62,15 @@ class DisplayMoneyLocal(TypedDict, total=False):
     currency: str
     amount: float
     symbol: str
+    isStale: bool  # the exchange rate is an old one
+    fromSnapshot: bool  # the rate kept when this was priced, not today's
+
+
+class MinorAmount(TypedDict):
+    """Money as whole minor units in a text. Not `MoneyWire`, whose field is `amountMinor`."""
+
+    minor: str
+    currency: str
 
 
 class DisplayMoney(TypedDict):
@@ -317,6 +326,7 @@ class PaymentCheckoutResponse(TypedDict, total=False):
     charge_amount: float
     authorization_url: str
     checkout_url: str
+    credit: MinorAmount | None  # what your wallet gets when the payment is made
 
 
 class StoreProfile(TypedDict):
@@ -362,6 +372,8 @@ class ListDeliveriesResponse(TypedDict):
     meta: PaginatedMeta
 
 
+# `currency`, `externalReference` and `merchantReference` can be `None`; no currency means US
+# dollars.
 class PaymentByExternalReferenceResponse(TypedDict, total=False):
     reference: str
     status: str
@@ -570,7 +582,8 @@ class _WalletFields(TypedDict):
 
 class _CheckoutFields(TypedDict):
     payment: CheckoutPayment  # CHECKOUT never carries walletCurrency and may carry callbackUrl
-    callbackUrl: NotRequired[str]  # http(s), max 2048
+    # Leave it out. Only pages of Waysdrop itself are accepted (400 otherwise).
+    callbackUrl: NotRequired[str]
 
 
 class _QuoteSource(TypedDict):
@@ -881,3 +894,15 @@ class MultiStopDeliveryExistingResult(TypedDict):
 
 
 MultiStopDeliveryResult = Union[MultiStopDeliveryV2Result, MultiStopDeliveryExistingResult]
+
+
+class UploadedImageError(TypedDict):
+    error: str  # "UPLOAD_FAILED": this one was not saved, send it again
+
+
+# One uploaded image: its address, or why it was not saved.
+UploadedImage = Union[str, UploadedImageError]
+
+
+class UploadImagesResponse(TypedDict):
+    urls: list[UploadedImage]  # one entry per image, in the order you sent them

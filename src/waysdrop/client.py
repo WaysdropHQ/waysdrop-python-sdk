@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional, Union, cast
+from typing import Any, Mapping, Optional, Sequence, Union, cast
 
 import httpx
 
@@ -32,12 +33,15 @@ from waysdrop.types import (
     DeliveryStopsRequest,
     MultiStopDeliveryResult,
     CreateMultiStopDelivery,
+    UploadImagesResponse,
 )
 from waysdrop._address import check_address, path_id
 from waysdrop._answer import read_answer, time_limit
+from waysdrop._images import ImageFile, images_form
 from waysdrop._secret import Secret
 from waysdrop.errors import WaysdropError, infer_base_url, retry_after_header, validate_api_key, waysdrop_error_from
 from waysdrop.storefront import AsyncStorefrontApi, StorefrontApi, StorefrontCall
+from waysdrop.webhook_endpoints import AsyncWebhooksApi, WebhooksApi
 
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,255}")
 
@@ -66,6 +70,8 @@ class _Call:
     body: Optional[Mapping[str, object]] = None
     # Not in the repr, as on `StorefrontCall`.
     headers: Optional[Mapping[str, str]] = field(default=None, repr=False)
+    # A body that is not JSON, sent instead of `body`. Its Content-Type goes in `headers`.
+    content: Optional[bytes] = field(default=None, repr=False)
 
 
 def _get(path: str, display_currency: Optional[str], /, **params: object) -> _Call:
@@ -179,6 +185,18 @@ def _payment_by_reference(external_reference: str, display_currency: Optional[st
     return _get(f"/api/payments/by-external-reference/{encoded}", display_currency)
 
 
+def _upload_images(files: Sequence[ImageFile]) -> _Call:
+    # No display currency and no idempotency key.
+    content, content_type = images_form(files)
+    return _Call(
+        "POST",
+        "/file/bulk-upload",
+        params={"use": "delivery"},
+        content=content,
+        headers={"Content-Type": content_type},
+    )
+
+
 # ---------------------------------------------------------------- the clients
 
 
@@ -214,6 +232,7 @@ class _ClientBase:
             "url": f"{self._base_url}{call.path}",
             "headers": headers,
             "params": call.params or None,
+            "content": call.content if isinstance(call, _Call) else None,
             "json": call.body,
             # Followed, a redirect would carry the key to another address.
             "follow_redirects": False,
@@ -237,6 +256,9 @@ class WaysdropClient(_ClientBase):
         # The Storefront API (/api/stores): sell your own stores on your own site. Secret key only.
         # Its routes never take the client's display currency: pass `currency` where a call has it.
         self.storefront = StorefrontApi(self._send)
+        # Webhook setup (/v2/webhooks): where Waysdrop sends events. Secret key only.
+        # None of it takes the display currency.
+        self.webhooks = WebhooksApi(self._send)
 
     def close(self) -> None:
         self._client.close()
@@ -281,8 +303,10 @@ class WaysdropClient(_ClientBase):
         """Create a delivery (`POST /api/request`).
 
         `idempotency_key` (optional, ^[A-Za-z0-9_.:-]{1,255}$, checked before any request) makes a
-        retry safe: use one per delivery and send the same one on every retry. A repeat returns the
-        first delivery and charges nothing again; without a key every call creates one.
+        retry safe: use a new key for each delivery, and the same key with the same body on every
+        retry of it. You then get the first delivery back and are charged once. The same key with
+        another body is a 409 `IDEMPOTENCY_KEY_REUSED`: nothing is created or charged. Without a
+        key, every call creates a delivery.
         """
         return cast(
             CreateDeliveryResponse,
@@ -311,6 +335,15 @@ class WaysdropClient(_ClientBase):
 
     def delete_package(self, package_id: str) -> None:
         self._send(_delete_package(package_id))
+
+    def upload_images(self, files: Sequence[ImageFile]) -> UploadImagesResponse:
+        """Upload photos of packages (`POST /file/bulk-upload`): 1 to 7 images of up to 9 MB
+        each, as JPG, PNG, WebP, GIF or AVIF. An image is its bytes, a binary file (opened with
+        "rb") or a `pathlib.Path`. `urls` has one entry per image, in your order.
+
+        A wrong file raises `ValueError` (`TypeError` for something that is no file) before
+        anything is sent. One billed call, however many images it has."""
+        return cast(UploadImagesResponse, self._send(_upload_images(files)))
 
     def list_packages(self, *, currency: str | None = None) -> list[DeliveryPackage]:
         return cast(list[DeliveryPackage], self._send(_get("/api/packages", self._display_currency, currency=currency)))
@@ -373,8 +406,9 @@ class WaysdropClient(_ClientBase):
         """Book a quote (`quoteId`) or the stops (`pickups` + `dropoffs`) (`POST /api/deliveries`).
 
         `idempotency_key` is required (^[A-Za-z0-9_.:-]{1,255}$, checked before any request):
-        use one per booking and reuse it on every retry. `currency` goes in the query (else
-        the client's display currency); the body never carries a currency.
+        use one per booking and reuse it on every retry. The same key with another body is a
+        409 `IDEMPOTENCY_KEY_REUSED`: use a new key for a new booking. `currency` goes in the
+        query (else the client's display currency); the body never carries a currency.
         """
         return cast(
             MultiStopDeliveryResult,
@@ -440,6 +474,8 @@ class AsyncWaysdropClient(_ClientBase):
         self._client = client or httpx.AsyncClient(timeout=timeout)
         # The Storefront API (/api/stores). Its routes never take the display currency.
         self.storefront = AsyncStorefrontApi(self._send)
+        # Webhook setup (/v2/webhooks). Its routes never take the display currency.
+        self.webhooks = AsyncWebhooksApi(self._send)
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -521,6 +557,12 @@ class AsyncWaysdropClient(_ClientBase):
     async def delete_package(self, package_id: str) -> None:
         """Async `WaysdropClient.delete_package`."""
         await self._send(_delete_package(package_id))
+
+    async def upload_images(self, files: Sequence[ImageFile]) -> UploadImagesResponse:
+        """Async `WaysdropClient.upload_images`."""
+        # Reading the files and building the form would block the event loop.
+        call = await asyncio.to_thread(_upload_images, files)
+        return cast(UploadImagesResponse, await self._send(call))
 
     async def list_packages(self, *, currency: str | None = None) -> list[DeliveryPackage]:
         """Async `WaysdropClient.list_packages`."""
