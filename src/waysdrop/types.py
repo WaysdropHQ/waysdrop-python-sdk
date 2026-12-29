@@ -746,6 +746,11 @@ class MultiStopQuote(TypedDict):
 
 DeliveryEngine = Literal["V2", "LEGACY"]
 DropOutcome = Literal["ALL", "SOME", "NONE"]
+#: Who brings a delivery: `data["object"]["method"]` of a `delivery.*` webhook. With
+#: "store" the store brings the order itself: `courier` is None and `delivery.assigned` is
+#: not sent. None is a store order not accepted yet, one the shopper collects, or one from
+#: before this field.
+DeliveryMethod = Union[Literal["courier", "warehouse", "store"], str]
 DeliveryStopKind = Union[Literal["PICKUP", "DROPOFF", "RETURN", "HANDOVER"], str]
 DeliveryStopStatus = Union[
     Literal["PENDING", "EN_ROUTE", "ARRIVED", "COMPLETED", "FAILED", "SKIPPED", "CANCELLED"], str

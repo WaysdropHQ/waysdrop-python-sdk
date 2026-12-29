@@ -323,3 +323,13 @@ def test_the_legacy_verify_signature_is_unchanged_and_both_are_exported():
     assert verify_signature(BODY, f"t={T},v1={sig}", key) is False
     assert waysdrop.verify_webhook_v2 is verify_webhook_v2
     assert waysdrop.WebhookSignatureError is WebhookSignatureError
+
+
+@pytest.mark.parametrize("method", ["store", None, "drone"])
+def test_delivery_method_comes_through_known_null_or_unknown(method):
+    body = json.dumps(
+        {"id": "evt_m", "type": "delivery.collected", "data": {"object": {"object": "delivery", "id": "d1", "method": method}}}
+    )
+    event = construct_webhook_event_v2(body, sign([S1], T, body), S1, now=at(T))
+    read: "waysdrop.DeliveryMethod | None" = event["data"]["object"]["method"]
+    assert read == method
